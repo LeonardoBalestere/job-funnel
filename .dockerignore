@@ -1,0 +1,12 @@
+# Only what an image build copies matters; everything else stays out of the build context.
+**/bin/
+**/obj/
+**/TestResults/
+.git/
+.github/
+.vs/
+.idea/
+docs/
+infra/
+deploy/
+tests/

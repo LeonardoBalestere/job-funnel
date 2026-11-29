@@ -1,0 +1,98 @@
+suite: deployment
+templates:
+  - templates/deployment.yaml
+set:
+  image.repository: 111122223333.dkr.ecr.us-east-1.amazonaws.com/job-funnel/funnel-api
+  image.tag: 0123456789abcdef0123456789abcdef01234567
+tests:
+  - it: runs the image tagged with the commit
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: 111122223333.dkr.ecr.us-east-1.amazonaws.com/job-funnel/funnel-api:0123456789abcdef0123456789abcdef01234567
+
+  - it: refuses to render without an image tag
+    set:
+      image.tag: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: image.tag is required
+
+  - it: wires liveness and readiness to the service's health checks
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: { path: /health/live, port: http }
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: { path: /health/ready, port: http }
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value: { path: /health/live, port: http }
+
+  - it: listens on the image's port
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: { name: http, containerPort: 8080, protocol: TCP }
+
+  - it: limits memory, and requests what it limits, so the shared node is never overcommitted by it
+    asserts:
+      - isNotNullOrEmpty:
+          path: spec.template.spec.containers[0].resources.limits.memory
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 256Mi
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 256Mi
+      - isNotNullOrEmpty:
+          path: spec.template.spec.containers[0].resources.limits.cpu
+
+  - it: runs as the image's non-root user, with a read-only file system and no privileges
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 1654
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: takes its secrets from the secret the deployment creates from Parameter Store
+    set:
+      secrets.name: funnel-api-parameters
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content: { secretRef: { name: funnel-api-parameters } }
+
+  - it: takes no secrets when none are named
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+
+  - it: restarts the pods when the secrets change
+    set:
+      secrets.name: funnel-api-parameters
+      secrets.checksum: abc123
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["job-funnel/secrets-checksum"]
+          value: abc123
+
+  - it: starts the new pod before stopping the old one, so a deployment has no downtime
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: RollingUpdate
+            rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }

@@ -28,3 +28,10 @@ updates:
     groups:
       terraform:
         patterns: ["*"]
+
+  # The Funnel API's base images. Their tags float within .NET 10, so this proposes new majors.
+  - package-ecosystem: docker
+    directory: /src/funnel/JobFunnel.Funnel.Api
+    schedule:
+      interval: weekly
+      day: monday

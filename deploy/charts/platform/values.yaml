@@ -1,0 +1,8 @@
+acme:
+  # Let's Encrypt's production directory. Its staging directory issues untrusted certificates
+  # under much higher rate limits, for trying changes to issuance.
+  server: https://acme-v02.api.letsencrypt.org/directory
+  # Optional: Let's Encrypt no longer sends expiry email, so the account needs no address.
+  email: ""
+  # The ingress class that answers the HTTP-01 challenge.
+  ingressClassName: ""

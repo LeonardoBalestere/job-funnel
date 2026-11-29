@@ -1,0 +1,155 @@
+#!/bin/bash
+# Deploys one service to the single-node cluster. Runs on the node as root, through Systems Manager
+# Run Command, from the bundle the pipeline sends with the command (deploy/pipeline/deploy.sh):
+# the cluster's API is not exposed (ADR 0010), so Helm runs here.
+#
+# Inputs, from the environment:
+#   RELEASE           the service's chart and Helm release, such as funnel-api
+#   ENVIRONMENT       the directory under deploy/environments with this cluster's values
+#   IMAGE_REPOSITORY  the service's ECR repository
+#   IMAGE_TAG         the commit the image was built from
+#   API_HOSTNAME      the API's public host name
+#   AWS_REGION        the region of Parameter Store
+#
+# The service's secrets are the parameters under /job-funnel/<release>/: each becomes an
+# environment variable named after the last part of the parameter's name.
+set -Eeuo pipefail
+
+: "${RELEASE:?}" "${ENVIRONMENT:?}" "${IMAGE_REPOSITORY:?}" "${IMAGE_TAG:?}" "${API_HOSTNAME:?}" "${AWS_REGION:?}"
+
+HELM_VERSION=v3.22.1
+CERT_MANAGER_VERSION=v1.21.3
+NAMESPACE=job-funnel
+PARAMETER_PATH="/job-funnel/$RELEASE"
+SECRET_NAME="$RELEASE-parameters"
+
+DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
+
+# Run Command starts with a minimal environment: no HOME, and no /snap/bin, where the start script
+# installs the AWS CLI.
+export HOME="${HOME:-/root}"
+export PATH="$PATH:/usr/local/bin:/snap/bin"
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+export AWS_DEFAULT_REGION="$AWS_REGION"
+
+log() { echo "$(date -u +%FT%TZ) $*"; }
+
+# On failure, the recent events usually say why: an image that does not pull, a probe that fails.
+on_error() {
+  log "deployment failed; recent events in $NAMESPACE:"
+  kubectl get events --namespace "$NAMESPACE" --sort-by=.lastTimestamp 2>/dev/null | tail -n 20 || true
+}
+trap on_error ERR
+
+# A replacement instance may still be starting k3s when the command arrives.
+wait_for_cluster() {
+  local attempt
+  for attempt in $(seq 60); do
+    if kubectl get --raw=/readyz >/dev/null 2>&1; then
+      return 0
+    fi
+    log "waiting for the cluster ($attempt)"
+    sleep 10
+  done
+  log "the cluster did not become ready"
+  return 1
+}
+
+# The root volume, where Helm lives, does not survive an instance replacement, so the first
+# deployment on a new instance installs it again.
+install_helm() {
+  if [[ "$(helm version --template '{{.Version}}' 2>/dev/null || true)" = "$HELM_VERSION" ]]; then
+    return 0
+  fi
+  log "installing Helm $HELM_VERSION"
+  local dir archive
+  dir=$(mktemp -d)
+  archive="helm-$HELM_VERSION-linux-amd64.tar.gz"
+  curl -sSfL --proto =https --proto-redir =https --retry 5 --retry-all-errors -o "$dir/$archive" "https://get.helm.sh/$archive"
+  curl -sSfL --proto =https --proto-redir =https --retry 5 --retry-all-errors -o "$dir/$archive.sha256sum" "https://get.helm.sh/$archive.sha256sum"
+  (cd "$dir" && sha256sum --check --strict "$archive.sha256sum")
+  tar -xzf "$dir/$archive" -C "$dir" linux-amd64/helm
+  install -m 0755 "$dir/linux-amd64/helm" /usr/local/bin/helm
+  rm -rf "$dir"
+}
+
+apply() { kubectl apply --server-side --field-manager=job-funnel-deploy --force-conflicts -f - >/dev/null; }
+
+# cert-manager, and the issuer every service's certificate comes from. Unchanged, both are a no-op.
+deploy_platform() {
+  log "deploying cert-manager $CERT_MANAGER_VERSION"
+  helm upgrade --install cert-manager cert-manager \
+    --repo https://charts.jetstack.io --version "$CERT_MANAGER_VERSION" \
+    --namespace cert-manager --create-namespace \
+    --values "$VALUES_DIR/cert-manager.yaml" \
+    --wait --timeout 5m --history-max 5
+
+  log "deploying the platform"
+  helm upgrade --install platform "$DEPLOY_DIR/charts/platform" \
+    --namespace cert-manager \
+    --values "$VALUES_DIR/platform.yaml" \
+    --wait --timeout 2m --history-max 5
+}
+
+# Copies the service's parameters into a Secret, read with the node's role. Values go from Parameter
+# Store to the cluster through files only this script can read, never through the command line or
+# the command's output. A parameter removed from the store is removed from the Secret.
+sync_secrets() {
+  local dir
+  dir=$(mktemp -d)
+  chmod 700 "$dir"
+
+  aws ssm get-parameters-by-path --path "$PARAMETER_PATH" --with-decryption --output json \
+    --query 'Parameters[].{Name: Name, Value: Value}' |
+    python3 -c '
+import json, os, re, sys
+directory = sys.argv[1]
+for parameter in json.load(sys.stdin) or []:
+    name = parameter["Name"]
+    key = name.rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        sys.exit(f"parameter {name}: {key} is not an environment variable name")
+    path = os.path.join(directory, key)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        file.write(parameter["Value"])
+    print(key)
+' "$dir" | sed 's/^/  secret: /'
+
+  # A service without parameters still gets its Secret, empty, so the chart can always refer to it.
+  local from_files=()
+  if [[ -n "$(ls -A "$dir")" ]]; then
+    from_files=(--from-file="$dir")
+  fi
+  kubectl create secret generic "$SECRET_NAME" --namespace "$NAMESPACE" "${from_files[@]}" \
+    --dry-run=client --output yaml | apply
+  rm -rf "$dir"
+}
+
+secrets_checksum() {
+  kubectl get secret "$SECRET_NAME" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1
+}
+
+deploy_service() {
+  log "deploying $RELEASE at $IMAGE_TAG"
+  # --atomic rolls back to the running release when the new one does not become ready in time, so a
+  # failed deployment leaves the service as it was and fails the pipeline.
+  helm upgrade --install "$RELEASE" "$DEPLOY_DIR/charts/$RELEASE" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$RELEASE.yaml" \
+    --set-string "image.repository=$IMAGE_REPOSITORY" \
+    --set-string "image.tag=$IMAGE_TAG" \
+    --set-string "ingress.host=$API_HOSTNAME" \
+    --set-string "secrets.checksum=$(secrets_checksum)" \
+    --atomic --wait --timeout 5m --history-max 10
+
+  kubectl get pods --namespace "$NAMESPACE" --selector "app.kubernetes.io/instance=$RELEASE"
+}
+
+wait_for_cluster
+install_helm
+deploy_platform
+kubectl create namespace "$NAMESPACE" --dry-run=client --output yaml | apply
+sync_secrets
+deploy_service
+log "deployed $RELEASE at $IMAGE_TAG"

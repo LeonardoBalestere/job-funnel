@@ -1,0 +1,44 @@
+# Defaults for every environment. Per-environment values live in deploy/environments/, and the
+# deployment sets the image, the host and the secrets.
+
+image:
+  # The ECR repository, such as <account>.dkr.ecr.<region>.amazonaws.com/job-funnel/funnel-api.
+  repository: ""
+  # The commit the image was built from. Required: tags are immutable, so it names exactly what runs.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicas: 1
+
+# The node is shared with SQL Server, MongoDB, RabbitMQ, Redis and the other services in 8 GB
+# (ADR 0010). Memory is requested as much as it is limited, so the scheduler never places more
+# than the node holds; .NET sizes its heap from the limit. CPU is requested modestly and capped,
+# so a busy API cannot starve the data stores.
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi
+
+ingress:
+  enabled: true
+  # The ingress controller's class: traefik on the single-node cluster.
+  className: ""
+  # The API's public host name. Required when the ingress is enabled.
+  host: ""
+  # The cert-manager ClusterIssuer that obtains the host's certificate. Empty: no TLS.
+  clusterIssuer: ""
+  # Answers HTTP with a permanent redirect to HTTPS, through Traefik; needs clusterIssuer.
+  redirectToHttps: false
+
+secrets:
+  # An existing Secret whose keys become environment variables. The deployment creates it from
+  # Parameter Store; nothing secret is in values.
+  name: ""
+  # A digest of the Secret's contents, so a changed secret restarts the pods.
+  checksum: ""
+
+# Non-secret environment variables, as name: value.
+env: {}

@@ -49,6 +49,18 @@ variable "k3s_channel" {
   default     = "stable"
 }
 
+variable "ecr_credential_provider" {
+  description = "Release of the Kubernetes ECR credential provider the kubelet pulls service images with, and the SHA-256 of its linux/amd64 binary, published next to it."
+  type = object({
+    version = string
+    sha256  = string
+  })
+  default = {
+    version = "v1.37.1"
+    sha256  = "f05b9d72cfd73782e75943d746172cbad5bc89a0e42b0cd98b784565f1bfe33e"
+  }
+}
+
 variable "hosted_zone_name" {
   description = "Name of the existing Route 53 public hosted zone of the owner's domain, such as example.com."
   type        = string

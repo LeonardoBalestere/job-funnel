@@ -1,0 +1,19 @@
+{{- $ingressClassName := required "acme.ingressClassName is required: the class that answers the HTTP-01 challenge" .Values.acme.ingressClassName -}}
+# Referenced by every Ingress that wants a certificate, through cert-manager.io/cluster-issuer.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: {{ .Values.acme.server }}
+    {{- with .Values.acme.email }}
+    email: {{ . }}
+    {{- end }}
+    # The ACME account's key, kept in cert-manager's namespace, so renewals reuse the account.
+    privateKeySecretRef:
+      name: letsencrypt-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: {{ $ingressClassName }}

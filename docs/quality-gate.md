@@ -9,10 +9,12 @@ A pull request into `main` merges only when these checks pass:
 | `Analyze (csharp)` | `codeql.yml` | CodeQL data-flow analysis with the `security-extended` queries; also runs weekly |
 | `Terraform (bootstrap)`, `Terraform (base)` | `infrastructure.yml` | `terraform fmt -check`, `validate` and `test` against a mocked provider, per stack in `infra/` |
 | `Trivy (Terraform)` | `infrastructure.yml` | Trivy misconfiguration scan of `infra/`; fails on high or critical findings that are not ignored with a reason |
+| `Helm charts and deployment scripts` | `ci.yml` | `helm lint`, the charts' unit tests, kubeconform and Trivy on the rendered manifests, ShellCheck and the deployment scripts' tests |
+| `Funnel API image and deployment` | `ci.yml` | Trivy on the Dockerfile, the image build, and Trivy on the image, failing on any high or critical vulnerability; on `main` it also pushes and deploys ([deploy/README.md](../deploy/README.md)) |
 
 `SonarQube Cloud` is a job of its own because the SonarQube scanner turns off warnings-as-errors for the build it wraps.
 
-Dependabot (`.github/dependabot.yml`) opens weekly pull requests for NuGet packages, the local tools in `.config/dotnet-tools.json`, GitHub Actions and the Terraform providers. Secret scanning and push protection guard the repository itself.
+Dependabot (`.github/dependabot.yml`) opens weekly pull requests for NuGet packages, the local tools in `.config/dotnet-tools.json`, GitHub Actions, the Terraform providers and the Dockerfile's base images. The versions of Helm, cert-manager, helm-unittest, kubeconform and the ECR credential provider are bumped by hand; [deploy/README.md](../deploy/README.md#pinned-versions) lists where. Secret scanning and push protection guard the repository itself.
 
 ## Coverage locally
 
@@ -39,7 +41,7 @@ Done once, in this order. Steps 1 to 3 need the owner's SonarQube Cloud and GitH
 4. **Secret scanning and push protection.** Under **Settings → Code security**, enable **Secret Protection** and **Push protection**.
 5. **Branch rule for `main`.** Under **Settings → Rules → Rulesets**, add a branch ruleset that targets the default branch and `main`, with:
    - Require a pull request before merging
-   - Require status checks to pass, with these checks: `Build, style and tests`, `SonarQube Cloud`, `Analyze (csharp)`, `Terraform (bootstrap)`, `Terraform (base)`, `Trivy (Terraform)`
+   - Require status checks to pass, with these checks: `Build, style and tests`, `SonarQube Cloud`, `Analyze (csharp)`, `Terraform (bootstrap)`, `Terraform (base)`, `Trivy (Terraform)`, `Helm charts and deployment scripts`, `Funnel API image and deployment`
    - Block force pushes
 
    Once the rule is on, changes reach `main` only through pull requests.

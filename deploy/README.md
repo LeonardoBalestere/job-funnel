@@ -1,0 +1,102 @@
+# Deployment
+
+A merge to `main` puts the Funnel API live on the single-node k3s cluster of [ADR 0010](../docs/adr/0010-single-node-k3s-with-in-cluster-data-stores.md). There is one environment and no staging.
+
+| Path | What it holds |
+|---|---|
+| [`charts/funnel-api/`](./charts/funnel-api) | The Funnel API: Deployment, Service, Ingress and the HTTP-to-HTTPS redirect |
+| [`charts/platform/`](./charts/platform) | What every service shares on top of cert-manager: the Let's Encrypt `ClusterIssuer` |
+| [`environments/single-node/`](./environments/single-node) | The values of the single-node cluster, one file per release. The managed cluster (ADR 0010) gets its own directory |
+| [`pipeline/deploy.sh`](./pipeline/deploy.sh) | Runs in the pipeline: sends the deployment to the node and waits for it |
+| [`node/deploy.sh`](./node/deploy.sh) | Runs on the node: installs Helm, deploys cert-manager and the platform, copies the secrets, deploys the service |
+
+The image is built from [`src/funnel/JobFunnel.Funnel.Api/Dockerfile`](../src/funnel/JobFunnel.Funnel.Api/Dockerfile): a chiseled ASP.NET runtime, with no shell, running as a non-root user.
+
+## What happens on a merge
+
+The `Funnel API image and deployment` job of the [CI workflow](../.github/workflows/ci.yml) runs after the build and tests, the quality gate and the deployment checks have passed:
+
+1. Trivy scans the Dockerfile, the image is built, and Trivy scans the image. Any high or critical finding fails the job, fixed upstream or not. Pull requests stop here.
+2. The job exchanges its GitHub OIDC token for the deploy role ([`infra/base/deploy.tf`](../infra/base/deploy.tf)). The role trusts only this repository's `main` branch, and no AWS keys are stored anywhere.
+3. The image is pushed to `job-funnel/funnel-api` in ECR, tagged with the commit. Tags are immutable; a re-run finds the image already there and does not push it again.
+4. [`pipeline/deploy.sh`](./pipeline/deploy.sh) finds the node by its tag and sends it, through Systems Manager Run Command, a script that carries this commit's charts, values and [`node/deploy.sh`](./node/deploy.sh) inline. The cluster's API is never exposed.
+5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service. If the new pod does not become ready within five minutes, Helm rolls back to the running release and the command fails.
+6. The pipeline prints the node's output and fails if the command failed. It then waits for `https://<api host>/health` to answer `Healthy` with a valid certificate, and checks that `http://` answers with a permanent redirect to it.
+
+Rolling updates start the new pod before stopping the old one, so a deployment has no downtime. One extra pod of the API fits on the 8 GB node; the data stores, when they arrive, are not updated this way.
+
+## HTTPS
+
+k3s's bundled Traefik is the ingress controller, on the node's ports 80 and 443. cert-manager obtains the API host's certificate from Let's Encrypt with the HTTP-01 challenge and renews it; the certificate and the ACME account key are Secrets on the data volume, so they survive an instance replacement and a new instance does not request a new certificate.
+
+Traefik gives an Ingress with TLS only an HTTPS route, so the chart adds a second Ingress for plain HTTP whose only job is a permanent redirect to HTTPS. cert-manager's challenge route for the same host has a longer path and takes precedence, so the challenge is answered over plain HTTP.
+
+## Secrets
+
+Secrets live in Parameter Store, never in the repository or the pipeline. Each parameter under `/job-funnel/<release>/` becomes an environment variable of that release, named after the last part of the parameter's name. A double underscore stands for the `:` of a .NET configuration key:
+
+```sh
+aws ssm put-parameter --type SecureString --name /job-funnel/funnel-api/ConnectionStrings__Funnel --value '<connection string>'
+```
+
+The node reads them with its own role at every deployment, which may read only `/job-funnel/*` ([`infra/base/node.tf`](../infra/base/node.tf)), and writes them to the `funnel-api-parameters` Secret. The values never pass through the pipeline, the command or its output. A changed secret restarts the pods at the next deployment; a parameter removed from the store is removed from the Secret. Use the account's default `aws/ssm` key for `SecureString` parameters: its key policy already allows decryption through Parameter Store.
+
+A parameter whose last name part is not a valid environment variable name (letters, digits and underscores, not starting with a digit) fails the deployment before anything changes.
+
+## Owner setup
+
+Once, after the base infrastructure is applied ([`infra/README.md`](../infra/README.md)):
+
+1. Apply `infra/base` again if it was applied before this change. The node gets the ECR credential provider, which lets the kubelet pull service images with the node's role, and permission to read the parameters. The start script changes, so the auto scaling group replaces the instance; expect a few minutes of downtime.
+2. Set three repository variables (Settings → Secrets and variables → Actions → Variables), from the outputs of `infra/base`:
+
+   | Variable | Value |
+   |---|---|
+   | `AWS_REGION` | The region of the permanent environment |
+   | `AWS_DEPLOY_ROLE_ARN` | `terraform output -raw deploy_role_arn` |
+   | `API_HOSTNAME` | `terraform output -raw api_hostname` |
+
+   None of them is secret. Without them, the job fails on `main` with a message naming them.
+
+Every merge to `main` then deploys. The first deployment takes longer: it installs Helm and cert-manager, and waits for the first certificate.
+
+## Checks
+
+The `Helm charts and deployment scripts` job runs on every pull request: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them, ShellCheck, and the tests of both scripts, which run them against stand-ins for `aws`, `kubectl` and `helm`. Locally, with Helm and the helm-unittest plugin:
+
+```sh
+helm unittest deploy/charts/funnel-api deploy/charts/platform
+```
+
+```sh
+deploy/node/tests/deploy_test.sh
+```
+
+```sh
+deploy/pipeline/tests/deploy_test.sh
+```
+
+## Pinned versions
+
+Dependabot does not track these; bump them by hand:
+
+| What | Where |
+|---|---|
+| Helm | `HELM_VERSION` in [`node/deploy.sh`](./node/deploy.sh) and in the CI workflow, and the stand-ins in both scripts' tests |
+| cert-manager | `CERT_MANAGER_VERSION` in [`node/deploy.sh`](./node/deploy.sh) |
+| helm-unittest, kubeconform | The `deployment-checks` job of the CI workflow |
+| ECR credential provider | `ecr_credential_provider` in [`infra/base/variables.tf`](../infra/base/variables.tf), with the SHA-256 published next to the binary |
+
+## When a deployment fails
+
+The job's log has the node's output, ending with the namespace's recent events. For more, open a Session Manager session on the node (see [`infra/README.md`](../infra/README.md)) and, inside it:
+
+```sh
+sudo k3s kubectl -n job-funnel get pods,ingress,certificate
+```
+
+```sh
+sudo k3s kubectl -n job-funnel describe certificate funnel-api-tls
+```
+
+The Run Command history in the Systems Manager console keeps each deployment's command and output.

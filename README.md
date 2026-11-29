@@ -13,6 +13,7 @@ It has one real user and a public, read-only demonstration mode with fictitious 
 - [Roadmap](./docs/roadmap.md): the order in which it is built
 - [Quality gate](./docs/quality-gate.md): the checks a pull request must pass, and their setup
 - [Infrastructure](./infra/README.md): the Terraform for the permanent environment, and how to apply it
+- [Deployment](./deploy/README.md): how a merge to `main` reaches the cluster, and its setup
 
 ## Running locally
 
@@ -24,7 +25,14 @@ dotnet test
 dotnet run --project src/funnel/JobFunnel.Funnel.Api
 ```
 
-Funnel answers `/health/live` and `/health/ready`.
+Funnel answers `/health/live` and `/health/ready` for the Kubernetes probes, and `/health` with the result of every check.
+
+To build and run its image:
+
+```sh
+docker build -f src/funnel/JobFunnel.Funnel.Api/Dockerfile -t funnel-api .
+docker run --rm -p 8080:8080 funnel-api
+```
 
 ## Status
 

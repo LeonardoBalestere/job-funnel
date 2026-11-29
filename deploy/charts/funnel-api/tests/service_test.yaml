@@ -1,0 +1,15 @@
+suite: service
+templates:
+  - templates/service.yaml
+set:
+  image.repository: registry.example/funnel-api
+  image.tag: abc
+tests:
+  - it: exposes the API inside the cluster
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - contains:
+          path: spec.ports
+          content: { name: http, port: 80, targetPort: http, protocol: TCP }

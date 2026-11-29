@@ -1,0 +1,27 @@
+# cert-manager on the single-node cluster: one replica of each component, with small requests,
+# since the node's memory goes to the data stores (ADR 0010).
+crds:
+  enabled: true
+  # The CRDs outlive an uninstall, and with them every certificate.
+  keep: true
+
+resources:
+  requests: { cpu: 10m, memory: 64Mi }
+  limits: { memory: 128Mi }
+
+webhook:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }
+
+cainjector:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+# A post-install job that waits until the webhook accepts requests, so `helm --wait` returns only
+# then and the platform's ClusterIssuer, applied next, is not rejected on a new cluster.
+startupapicheck:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }

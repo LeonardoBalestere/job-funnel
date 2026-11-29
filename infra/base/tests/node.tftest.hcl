@@ -126,8 +126,43 @@ run "the_node_may_attach_only_its_own_volume_and_address" {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.node.policy).Statement :
       s.Condition.StringEquals["aws:ResourceTag/JobFunnelRole"] == "node"
-      if anytrue([for r in flatten([s.Resource]) : endswith(r, "/*")])
+      if anytrue([for r in flatten([s.Resource]) : endswith(r, "/*") && strcontains(r, ":ec2:")])
     ])
     error_message = "Instances and interfaces must be limited to the ones tagged as the node."
+  }
+}
+
+run "the_node_pulls_service_images_with_its_own_role" {
+  command = plan
+
+  assert {
+    condition     = strcontains(local.node_user_data, "image-credential-provider-config: /etc/rancher/credentialprovider/config.yaml")
+    error_message = "k3s must use the ECR credential provider, so the kubelet pulls with the node's role."
+  }
+
+  assert {
+    condition     = strcontains(local.node_user_data, "sha256sum --check")
+    error_message = "The credential provider must be verified against a pinned checksum before it runs."
+  }
+}
+
+run "the_node_may_only_read_the_parameters_of_this_system" {
+  command = plan
+
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_role_policy.node.policy).Statement : s.Action if anytrue([for a in flatten([s.Action]) : startswith(a, "ssm:")])
+    ])) == toset(["ssm:GetParametersByPath"])
+    error_message = "The node may only read parameters, by path."
+  }
+
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_role_policy.node.policy).Statement : s.Resource if contains(flatten([s.Action]), "ssm:GetParametersByPath")
+      ])) == toset([
+      "arn:aws:ssm:us-east-1:111122223333:parameter/job-funnel",
+      "arn:aws:ssm:us-east-1:111122223333:parameter/job-funnel/*",
+    ])
+    error_message = "The node may read only the parameters under /job-funnel."
   }
 }
