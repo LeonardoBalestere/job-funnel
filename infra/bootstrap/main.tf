@@ -37,7 +37,9 @@ provider "aws" {
 data "aws_caller_identity" "current" {}
 
 # Bucket names are global; the account id keeps this one unique.
-resource "aws_s3_bucket" "state" {
+# No server access logging: it would need a second bucket that is itself unlogged, and this one is
+# private, TLS only, versioned and used only by the owner. CloudTrail records changes to its settings.
+resource "aws_s3_bucket" "state" { # NOSONAR(terraform:S6258): no access logs, see above
   bucket = "${var.name}-tfstate-${data.aws_caller_identity.current.account_id}"
 
   lifecycle {

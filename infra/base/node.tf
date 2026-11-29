@@ -61,9 +61,10 @@ resource "aws_launch_template" "node" {
   }
 
   # The interface needs a public address at launch to reach the AWS APIs before the fixed address
-  # replaces it; there is no NAT gateway or VPC endpoint to reach them otherwise.
+  # replaces it; there is no NAT gateway or VPC endpoint to reach them otherwise. The node is the
+  # public web server, and its security group admits only 80 and 443.
   network_interfaces {
-    associate_public_ip_address = true
+    associate_public_ip_address = true # NOSONAR(terraform:S6329): public by design, see above
     delete_on_termination       = true
     security_groups             = [aws_security_group.node.id]
   }
