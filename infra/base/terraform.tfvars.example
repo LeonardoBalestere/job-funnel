@@ -7,3 +7,6 @@ api_hostname      = "api.example.com"
 # Optional. A minor channel, such as "v1.34", keeps a replacement instance from jumping minor
 # versions over the existing cluster data.
 # k3s_channel = "stable"
+
+# Optional. On the AWS Free plan, only Free Tier eligible types launch; see the README.
+# instance_types = ["m7i-flex.large"]
