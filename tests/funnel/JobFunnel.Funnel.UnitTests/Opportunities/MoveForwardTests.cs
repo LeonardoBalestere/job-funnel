@@ -79,6 +79,15 @@ public class MoveForwardTests
     }
 
     [Fact]
+    public void Moving_forward_needs_a_defined_status()
+    {
+        var opportunity = NewOpportunity();
+
+        Should.Throw<DomainRuleException>(() => opportunity.MoveForward((OpportunityStatus)99, Later, Actor.Owner));
+        opportunity.Transitions.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Discarded_is_not_reached_by_moving_forward()
     {
         var opportunity = NewOpportunity();

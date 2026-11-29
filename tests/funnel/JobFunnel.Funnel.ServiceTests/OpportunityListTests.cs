@@ -34,6 +34,7 @@ public class OpportunityListTests(FunnelService service)
         ((string?)interview["origin"]).ShouldBe("AutomatedSearch");
         interview["terms"]!.AsArray().Select(t => (string?)t).ShouldContain("RabbitMQ");
         interview["appliedAt"].ShouldNotBeNull();
+        ((int?)interview["postingVersion"]).ShouldBe(1);
     }
 
     [Fact]

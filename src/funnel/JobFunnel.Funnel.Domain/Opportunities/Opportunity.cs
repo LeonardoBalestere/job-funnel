@@ -80,6 +80,11 @@ public sealed class Opportunity
     /// </summary>
     public void MoveForward(OpportunityStatus to, DateTimeOffset at, Actor actor)
     {
+        if (!Enum.IsDefined(to))
+        {
+            throw new DomainRuleException($"{to} is not a status.");
+        }
+
         if (to == OpportunityStatus.Discarded)
         {
             throw new DomainRuleException("An opportunity is discarded with a reason, not moved forward to Discarded.");

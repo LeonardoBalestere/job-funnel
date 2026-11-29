@@ -52,6 +52,11 @@ public sealed record OpportunitySummary
 
     public required IReadOnlyList<string> Terms { get; init; }
 
+    /// <summary>
+    /// The version of the Job Posting the snapshot was taken from.
+    /// </summary>
+    public required int PostingVersion { get; init; }
+
     public DateTimeOffset? AppliedAt { get; init; }
 
     public required DateTimeOffset CreatedAt { get; init; }

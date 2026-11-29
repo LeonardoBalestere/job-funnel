@@ -16,7 +16,7 @@ namespace JobFunnel.Funnel.Infrastructure.Seeding;
 /// </remarks>
 internal static class DemonstrationSeed
 {
-    private static readonly Seeded[] Opportunities =
+    private static readonly SeededOpportunity[] Opportunities =
     [
         new("d3e0a1b2c3d4e5f6", Snapshot("Senior Backend Engineer (.NET)", "Quillfeather Labs", "quillfeather/senior-backend-engineer", "Lisbon, Portugal", WorkMode.Remote, "Senior", international: true, "EUR 70k–85k", "LinkedIn", Origin.AutomatedSearch, 88, "Matches the .NET, messaging and SQL Server requirements; asks for event-driven design experience.", [".NET", "C#", "RabbitMQ", "SQL Server", "Event-driven architecture"]),
             FoundDaysAgo: 24, Moves: [(OpportunityStatus.Applied, 21), (OpportunityStatus.Interview, 9)]),
@@ -82,7 +82,7 @@ internal static class DemonstrationSeed
             Terms = terms,
         };
 
-    private sealed record Seeded(
+    private sealed record SeededOpportunity(
         string PostingId,
         PostingSnapshot Snapshot,
         int FoundDaysAgo,

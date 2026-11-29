@@ -63,7 +63,7 @@ spec:
                   name: {{ $secret }}
                   key: MSSQL_SA_PASSWORD
           # Recovery after an interruption can take minutes, so startup allows five; afterwards
-          # liveness restarts a server that stops accepting connections.
+          # liveness restarts a server that stops accepting connections on its port.
           startupProbe:
             tcpSocket:
               port: tds
@@ -75,9 +75,17 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 3
+          # Ready only once it accepts a login and answers a query: the port opens earlier, and the
+          # service's migrations run as soon as this is ready. The password goes to sqlcmd through
+          # its environment variable, never on a command line.
           readinessProbe:
-            tcpSocket:
-              port: tds
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+                  /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -l 3 -b -h -1 -Q "SET NOCOUNT ON; SELECT 1"
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3

@@ -17,7 +17,7 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
     private const string Columns = """
         o.Id, o.PostingId, o.Status, o.DiscardReason, o.Title, o.Company, o.Url, o.Location,
         o.WorkMode, o.Level, o.International, o.SalaryText, o.Channel, o.Origin, o.FitScore,
-        o.FitReason, o.PublishedAt, o.Terms, o.AppliedAt, o.CreatedAt, o.UpdatedAt
+        o.FitReason, o.PublishedAt, o.Terms, o.PostingVersion, o.AppliedAt, o.CreatedAt, o.UpdatedAt
         """;
 
     public async Task<OpportunityList> ListAsync(OpportunityListQuery query, CancellationToken cancellationToken)
@@ -116,6 +116,7 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
         string? FitReason,
         DateTime? PublishedAt,
         string Terms,
+        int PostingVersion,
         DateTimeOffset? AppliedAt,
         DateTimeOffset CreatedAt,
         DateTimeOffset UpdatedAt)
@@ -140,6 +141,7 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
             FitReason = FitReason,
             PublishedAt = PublishedAt is { } published ? DateOnly.FromDateTime(published) : null,
             Terms = JsonSerializer.Deserialize<List<string>>(Terms) ?? [],
+            PostingVersion = PostingVersion,
             AppliedAt = AppliedAt,
             CreatedAt = CreatedAt,
             UpdatedAt = UpdatedAt,

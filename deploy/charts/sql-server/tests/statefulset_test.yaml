@@ -82,11 +82,14 @@ tests:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL], add: [NET_BIND_SERVICE] }
 
-  - it: is ready only once it accepts connections
+  - it: is ready only once it accepts a login and answers a query
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].readinessProbe.tcpSocket
-          value: { port: tds }
+      - matchRegex:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
+          pattern: sqlcmd .*-Q "SET NOCOUNT ON; SELECT 1"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
+          pattern: "-P "
 
   - it: restarts when the secret changes
     set:
