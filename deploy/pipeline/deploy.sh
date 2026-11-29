@@ -37,9 +37,12 @@ find_node() {
 }
 
 # The command carries the bundle inline, so what runs on the node is exactly this commit's files.
+# AWS-RunShellScript runs it with sh, which on Ubuntu is dash, so the one POSIX line around it
+# hands the rest, written for bash, to bash.
 build_command() {
   local bundle
   bundle=$(tar -czf - -C "$DEPLOY_DIR" --exclude=tests charts environments node | base64 -w0)
+  echo "exec bash -c \"\$(cat <<'DEPLOY'"
   cat <<COMMAND
 set -euo pipefail
 bundle=\$(mktemp -d)
@@ -51,6 +54,7 @@ $(printf 'RELEASE=%q ENVIRONMENT=%q IMAGE_REPOSITORY=%q IMAGE_TAG=%q API_HOSTNAM
     "$RELEASE" "$ENVIRONMENT" "$IMAGE_REPOSITORY" "$IMAGE_TAG" "$API_HOSTNAME" "$AWS_REGION") \\
   bash "\$bundle/node/deploy.sh"
 COMMAND
+  printf '%s\n' DEPLOY ')"'
 }
 
 send_command() {
