@@ -15,9 +15,13 @@ locals {
     allocation_id = aws_eip.node.id
     node_name     = var.name
     k3s_channel   = var.k3s_channel
+
+    ecr_credential_provider_version = var.ecr_credential_provider.version
+    ecr_credential_provider_sha256  = var.ecr_credential_provider.sha256
   })
 
-  ec2_arn_prefix = "arn:${data.aws_partition.current.partition}:ec2:${var.region}:${data.aws_caller_identity.current.account_id}"
+  ec2_arn_prefix           = "arn:${data.aws_partition.current.partition}:ec2:${var.region}:${data.aws_caller_identity.current.account_id}"
+  ssm_parameter_arn_prefix = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter"
 }
 
 resource "aws_ebs_volume" "data" {
@@ -234,6 +238,19 @@ resource "aws_iam_role_policy" "node" {
         Effect   = "Allow"
         Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
         Resource = [for repository in aws_ecr_repository.service : repository.arn]
+      },
+      {
+        # Deployments read the services' secrets from Parameter Store on the node and hand them
+        # to the cluster, so they never pass through the pipeline (see deploy/README.md).
+        # SecureString parameters use the account's aws/ssm key, whose policy already allows
+        # decryption through Parameter Store.
+        Sid    = "ReadTheServiceSecrets"
+        Effect = "Allow"
+        Action = "ssm:GetParametersByPath"
+        Resource = [
+          "${local.ssm_parameter_arn_prefix}/${var.name}",
+          "${local.ssm_parameter_arn_prefix}/${var.name}/*",
+        ]
       },
     ]
   })

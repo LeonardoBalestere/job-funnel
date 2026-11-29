@@ -99,3 +99,201 @@ jobs:
       # Uploads the analysis and waits for the quality gate; this step fails when the gate fails.
       - name: End analysis
         run: dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
+
+  deployment-checks:
+    name: Helm charts and deployment scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      HELM_VERSION: v3.22.1
+      HELM_UNITTEST_VERSION: v1.0.3
+      KUBECONFORM_VERSION: v0.7.0
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The same Helm release the node installs (deploy/node/deploy.sh), verified the same way.
+      - name: Install Helm
+        run: |
+          archive="helm-$HELM_VERSION-linux-amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "https://get.helm.sh/$archive"
+          curl -sSfLO "https://get.helm.sh/$archive.sha256sum"
+          sha256sum --check --strict "$archive.sha256sum"
+          tar -xzf "$archive" linux-amd64/helm
+          sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION"
+          GOBIN="$RUNNER_TEMP/bin" go install "github.com/yannh/kubeconform/cmd/kubeconform@$KUBECONFORM_VERSION"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+
+      - name: Lint the charts
+        working-directory: deploy
+        run: |
+          helm lint --strict charts/funnel-api --values environments/single-node/funnel-api.yaml \
+            --set image.repository=registry.example/funnel-api,image.tag=test,ingress.host=api.example.com
+          helm lint --strict charts/platform --values environments/single-node/platform.yaml
+
+      - name: Test the charts
+        working-directory: deploy
+        run: helm unittest charts/funnel-api charts/platform
+
+      # Renders the single-node environment as it is deployed, for the schema check and Trivy.
+      - name: Render the single-node environment
+        working-directory: deploy
+        run: |
+          mkdir -p "$RUNNER_TEMP/rendered"
+          helm template funnel-api charts/funnel-api --namespace job-funnel \
+            --values environments/single-node/funnel-api.yaml \
+            --set image.repository=registry.example/funnel-api,image.tag=test,ingress.host=api.example.com,secrets.checksum=test \
+            >"$RUNNER_TEMP/rendered/funnel-api.yaml"
+          helm template platform charts/platform --namespace cert-manager \
+            --values environments/single-node/platform.yaml >"$RUNNER_TEMP/rendered/platform.yaml"
+
+      # Traefik's and cert-manager's resources have no schema in the default catalog; they are
+      # checked by the chart tests instead.
+      - name: Validate against the Kubernetes schemas
+        run: kubeconform -strict -summary -ignore-missing-schemas "$RUNNER_TEMP/rendered"
+
+      - name: Scan the rendered manifests
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: config
+          scan-ref: ${{ runner.temp }}/rendered
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Check the scripts
+        run: shellcheck deploy/node/*.sh deploy/node/tests/*.sh deploy/pipeline/*.sh deploy/pipeline/tests/*.sh
+
+      - name: Test the scripts
+        run: |
+          deploy/node/tests/deploy_test.sh
+          deploy/pipeline/tests/deploy_test.sh
+
+  # Builds and scans the Funnel image on every run. On main, once every other check has passed, it
+  # pushes the image and deploys it (deploy/README.md). The workflow's concurrency group runs main
+  # one commit at a time, so deployments never overlap.
+  funnel-api:
+    name: Funnel API image and deployment
+    needs: [build-and-test, quality-gate, deployment-checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    permissions:
+      contents: read
+      # The OIDC token the deploy role is assumed with.
+      id-token: write
+
+    env:
+      RELEASE: funnel-api
+      ENVIRONMENT: single-node
+      IMAGE: funnel-api:${{ github.sha }}
+      IMAGE_TAG: ${{ github.sha }}
+      DEPLOY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      API_HOSTNAME: ${{ vars.API_HOSTNAME }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scan the Dockerfile
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: config
+          scan-ref: src/funnel/JobFunnel.Funnel.Api/Dockerfile
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Build the image
+        run: docker build --pull --file src/funnel/JobFunnel.Funnel.Api/Dockerfile --tag "$IMAGE" .
+
+      # Fails on any high or critical vulnerability, fixed upstream or not: an image with one is
+      # not deployed.
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Require the deployment settings
+        if: env.DEPLOY == 'true' && (env.AWS_REGION == '' || env.AWS_DEPLOY_ROLE_ARN == '' || env.API_HOSTNAME == '')
+        run: |
+          echo "::error::The AWS_REGION, AWS_DEPLOY_ROLE_ARN and API_HOSTNAME repository variables must be set. See deploy/README.md."
+          exit 1
+
+      # Exchanges the workflow's OIDC token for the deploy role's temporary credentials. The role
+      # trusts only this repository's main branch (infra/base/deploy.tf); there are no stored keys.
+      - name: Assume the deploy role
+        if: env.DEPLOY == 'true'
+        run: |
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::$token"
+          read -r key_id secret session < <(aws sts assume-role-with-web-identity \
+            --role-arn "$AWS_DEPLOY_ROLE_ARN" \
+            --role-session-name "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --web-identity-token "$token" \
+            --duration-seconds 3600 \
+            --query 'Credentials.[AccessKeyId, SecretAccessKey, SessionToken]' --output text)
+          echo "::add-mask::$secret"
+          echo "::add-mask::$session"
+          {
+            echo "AWS_ACCESS_KEY_ID=$key_id"
+            echo "AWS_SECRET_ACCESS_KEY=$secret"
+            echo "AWS_SESSION_TOKEN=$session"
+            echo "AWS_DEFAULT_REGION=$AWS_REGION"
+          } >>"$GITHUB_ENV"
+
+      # Tags are immutable, so a re-run of the same commit keeps the image already pushed.
+      - name: Push the image
+        if: env.DEPLOY == 'true'
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          repository="job-funnel/$RELEASE"
+          echo "IMAGE_REPOSITORY=$registry/$repository" >>"$GITHUB_ENV"
+
+          pushed=$(aws ecr batch-get-image --repository-name "$repository" --image-ids "imageTag=$IMAGE_TAG" \
+            --query 'length(images)' --output text)
+          if [ "$pushed" != 0 ]; then
+            echo "$registry/$repository:$IMAGE_TAG is already in the registry"
+            exit 0
+          fi
+
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag "$IMAGE" "$registry/$repository:$IMAGE_TAG"
+          docker push "$registry/$repository:$IMAGE_TAG"
+
+      - name: Deploy
+        if: env.DEPLOY == 'true'
+        run: deploy/pipeline/deploy.sh
+
+      # The first deployment waits here for the certificate to be issued.
+      - name: Check the API over HTTPS
+        if: env.DEPLOY == 'true'
+        run: |
+          for attempt in $(seq 30); do
+            if [ "$(curl -sS --max-time 10 "https://$API_HOSTNAME/health" || true)" = Healthy ]; then
+              echo "https://$API_HOSTNAME/health answers Healthy"
+              redirect=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://$API_HOSTNAME/health")
+              echo "http://$API_HOSTNAME/health answers $redirect"
+              case "$redirect" in
+                "301 https://$API_HOSTNAME/health" | "308 https://$API_HOSTNAME/health") exit 0 ;;
+                *) echo "::error::HTTP does not redirect to HTTPS"; exit 1 ;;
+              esac
+            fi
+            echo "not healthy over HTTPS yet ($attempt)"
+            sleep 10
+          done
+          echo "::error::https://$API_HOSTNAME/health did not answer Healthy"
+          exit 1

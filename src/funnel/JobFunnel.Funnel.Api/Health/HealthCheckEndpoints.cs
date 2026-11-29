@@ -4,14 +4,16 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace JobFunnel.Funnel.Api.Health;
 
 /// <summary>
-/// Liveness and readiness endpoints for the Kubernetes probes.
+/// Liveness and readiness endpoints for the Kubernetes probes, and the overall health of the service.
 /// </summary>
 /// <remarks>
 /// Liveness only says the process answers. Readiness runs every check tagged
 /// <see cref="ReadinessTag"/>, so dependencies such as SQL Server join it by tagging their check.
+/// The overall health runs every check; it is what the public API host answers for monitoring.
 /// </remarks>
 internal static class HealthCheckEndpoints
 {
+    public const string HealthPath = "/health";
     public const string LivenessPath = "/health/live";
     public const string ReadinessPath = "/health/ready";
     public const string ReadinessTag = "ready";
@@ -24,6 +26,7 @@ internal static class HealthCheckEndpoints
 
     public static IEndpointRouteBuilder MapFunnelHealthChecks(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapHealthChecks(HealthPath);
         endpoints.MapHealthChecks(LivenessPath, new HealthCheckOptions { Predicate = _ => false });
         endpoints.MapHealthChecks(ReadinessPath, new HealthCheckOptions { Predicate = IsReadinessCheck });
         return endpoints;

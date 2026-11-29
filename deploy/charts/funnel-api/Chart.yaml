@@ -1,0 +1,6 @@
+apiVersion: v2
+name: funnel-api
+description: The Funnel service's API
+type: application
+# The chart is versioned with the repository; the image tag, set at deployment, is the commit.
+version: 0.1.0

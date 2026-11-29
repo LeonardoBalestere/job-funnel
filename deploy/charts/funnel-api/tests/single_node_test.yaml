@@ -1,0 +1,36 @@
+suite: single-node environment
+values:
+  - ../../../environments/single-node/funnel-api.yaml
+set:
+  image.repository: 111122223333.dkr.ecr.us-east-1.amazonaws.com/job-funnel/funnel-api
+  image.tag: 0123456789abcdef0123456789abcdef01234567
+  ingress.host: api.example.com
+release:
+  name: funnel-api
+  namespace: job-funnel
+tests:
+  - it: serves HTTPS through Traefik with a Let's Encrypt certificate
+    template: templates/ingress.yaml
+    asserts:
+      - equal:
+          path: spec.ingressClassName
+          value: traefik
+      - equal:
+          path: metadata.annotations["cert-manager.io/cluster-issuer"]
+          value: letsencrypt
+      - equal:
+          path: metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"]
+          value: websecure
+
+  - it: redirects HTTP to HTTPS
+    template: templates/http-redirect.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: takes its secrets from the parameters the deployment reads
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content: { secretRef: { name: funnel-api-parameters } }

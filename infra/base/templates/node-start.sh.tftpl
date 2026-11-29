@@ -89,12 +89,35 @@ grep -q " /etc/rancher " /etc/fstab ||
   echo "$DATA_MOUNT/etc-rancher /etc/rancher none bind,nofail,x-systemd.requires-mounts-for=$DATA_MOUNT 0 0" >>/etc/fstab
 mountpoint -q /etc/rancher || mount /etc/rancher
 
+# --- Registry credentials -----------------------------------------------------------------------
+# The kubelet asks this plugin for ECR credentials, which it obtains with the node's role, so pulls
+# of the service images need no stored password and no token to refresh.
+CREDENTIAL_PROVIDER_DIR=/etc/rancher/credentialprovider
+CREDENTIAL_PROVIDER_URL=https://storage.googleapis.com/k8s-artifacts-prod/binaries/cloud-provider-aws/${ecr_credential_provider_version}/linux/amd64/ecr-credential-provider-linux-amd64
+mkdir -p "$CREDENTIAL_PROVIDER_DIR/bin"
+log "installing the ECR credential provider ${ecr_credential_provider_version}"
+curl -sSfL --retry 10 --retry-all-errors -o /tmp/ecr-credential-provider "$CREDENTIAL_PROVIDER_URL"
+echo "${ecr_credential_provider_sha256}  /tmp/ecr-credential-provider" | sha256sum --check --strict
+install -m 0755 /tmp/ecr-credential-provider "$CREDENTIAL_PROVIDER_DIR/bin/ecr-credential-provider"
+cat >"$CREDENTIAL_PROVIDER_DIR/config.yaml" <<'CONFIG'
+apiVersion: kubelet.config.k8s.io/v1
+kind: CredentialProviderConfig
+providers:
+  - name: ecr-credential-provider
+    matchImages:
+      - "*.dkr.ecr.*.amazonaws.com"
+    defaultCacheDuration: 6h
+    apiVersion: credentialprovider.kubelet.k8s.io/v1
+CONFIG
+
 # --- k3s ----------------------------------------------------------------------------------------
 mkdir -p /etc/rancher/k3s
 cat >/etc/rancher/k3s/config.yaml <<'CONFIG'
 node-name: ${node_name}
 data-dir: /data/k3s
 write-kubeconfig-mode: "0600"
+image-credential-provider-bin-dir: /etc/rancher/credentialprovider/bin
+image-credential-provider-config: /etc/rancher/credentialprovider/config.yaml
 CONFIG
 
 # k3s must never start on the root volume, after a reboot or otherwise.

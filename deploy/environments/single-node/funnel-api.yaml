@@ -1,0 +1,11 @@
+# Funnel's API on the single-node k3s cluster (ADR 0010). The deployment adds the image, the host
+# and the secrets' checksum.
+ingress:
+  # k3s's bundled ingress controller, listening on the node's ports 80 and 443.
+  className: traefik
+  clusterIssuer: letsencrypt
+  redirectToHttps: true
+
+secrets:
+  # Created by the deployment from the parameters under /job-funnel/funnel-api.
+  name: funnel-api-parameters

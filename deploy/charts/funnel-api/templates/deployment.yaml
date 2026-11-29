@@ -1,0 +1,96 @@
+{{- $tag := required "image.tag is required: the commit the image was built from" .Values.image.tag -}}
+{{- $repository := required "image.repository is required" .Values.image.repository -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "funnel-api.fullname" . }}
+  labels:
+    {{- include "funnel-api.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  # The new pod must be ready before the old one stops. One extra pod of this size fits on the
+  # node; the data stores, which do not, are not deployed this way.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "funnel-api.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "funnel-api.labels" . | nindent 8 }}
+      {{- with .Values.secrets.checksum }}
+      annotations:
+        job-funnel/secrets-checksum: {{ . | quote }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's own non-root user.
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: "{{ $repository }}:{{ $tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          {{- with .Values.env }}
+          env:
+            {{- range $name, $value := . }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- end }}
+          {{- with .Values.secrets.name }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          # Startup allows a minute for the first start; afterwards liveness restarts a process
+          # that stops answering, and readiness takes the pod out of the service while a
+          # dependency is down, without restarting it.
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            # .NET writes temporary files; the root file system is read-only.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

@@ -1,0 +1,112 @@
+suite: ingress
+templates:
+  - templates/ingress.yaml
+  - templates/http-redirect.yaml
+set:
+  image.repository: registry.example/funnel-api
+  image.tag: abc
+  ingress.host: api.example.com
+  ingress.className: traefik
+  ingress.clusterIssuer: letsencrypt
+release:
+  name: funnel-api
+  namespace: job-funnel
+tests:
+  - it: serves the API host through the cluster's ingress controller
+    template: templates/ingress.yaml
+    asserts:
+      - equal:
+          path: spec.ingressClassName
+          value: traefik
+      - equal:
+          path: spec.rules[0].host
+          value: api.example.com
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service
+          value: { name: funnel-api, port: { name: http } }
+
+  - it: serves HTTPS with a certificate the issuer obtains automatically
+    template: templates/ingress.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations["cert-manager.io/cluster-issuer"]
+          value: letsencrypt
+      - equal:
+          path: spec.tls
+          value:
+            - hosts: [api.example.com]
+              secretName: funnel-api-tls
+
+  - it: refuses to render without a host
+    template: templates/ingress.yaml
+    set:
+      ingress.host: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.host is required
+
+  - it: renders no ingress when disabled
+    template: templates/ingress.yaml
+    set:
+      ingress.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: with the redirect, serves the API only on the HTTPS entry point
+    template: templates/ingress.yaml
+    set:
+      ingress.redirectToHttps: true
+    asserts:
+      - equal:
+          path: metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"]
+          value: websecure
+      - equal:
+          path: metadata.annotations["traefik.ingress.kubernetes.io/router.tls"]
+          value: "true"
+
+  - it: answers HTTP on the API host with a permanent redirect to HTTPS
+    template: templates/http-redirect.yaml
+    set:
+      ingress.redirectToHttps: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: Middleware
+        documentIndex: 0
+      - equal:
+          path: spec.redirectScheme
+          value: { scheme: https, permanent: true }
+        documentIndex: 0
+      - isKind:
+          of: Ingress
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations
+          value:
+            traefik.ingress.kubernetes.io/router.entrypoints: web
+            traefik.ingress.kubernetes.io/router.middlewares: job-funnel-funnel-api-redirect-https@kubernetescrd
+        documentIndex: 1
+      - equal:
+          path: spec.rules[0].host
+          value: api.example.com
+        documentIndex: 1
+      - notExists:
+          path: spec.tls
+        documentIndex: 1
+
+  - it: refuses to redirect to HTTPS when there is no certificate
+    template: templates/http-redirect.yaml
+    set:
+      ingress.redirectToHttps: true
+      ingress.clusterIssuer: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.redirectToHttps needs ingress.clusterIssuer
+
+  - it: adds no redirect unless asked, since it depends on Traefik
+    template: templates/http-redirect.yaml
+    asserts:
+      - hasDocuments:
+          count: 0

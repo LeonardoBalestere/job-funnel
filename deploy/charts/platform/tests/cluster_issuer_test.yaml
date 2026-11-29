@@ -1,0 +1,37 @@
+suite: cluster issuer
+templates:
+  - templates/cluster-issuer.yaml
+set:
+  acme.ingressClassName: traefik
+tests:
+  - it: issues certificates from Let's Encrypt
+    asserts:
+      - isKind:
+          of: ClusterIssuer
+      - equal:
+          path: metadata.name
+          value: letsencrypt
+      - equal:
+          path: spec.acme.server
+          value: https://acme-v02.api.letsencrypt.org/directory
+
+  - it: proves control of the host over HTTP through the cluster's ingress controller
+    asserts:
+      - equal:
+          path: spec.acme.solvers
+          value:
+            - http01:
+                ingress:
+                  ingressClassName: traefik
+
+  - it: registers without an email address unless one is given
+    asserts:
+      - notExists:
+          path: spec.acme.email
+
+  - it: refuses to render without an ingress class
+    set:
+      acme.ingressClassName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: acme.ingressClassName is required
