@@ -1,0 +1,16 @@
+# Headless: the name resolves straight to the one pod, as a StatefulSet's governing service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sql-server.fullname" . }}
+  labels:
+    {{- include "sql-server.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "sql-server.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: tds
+      port: 1433
+      targetPort: tds
+      protocol: TCP

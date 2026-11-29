@@ -1,0 +1,29 @@
+suite: single-node environment
+values:
+  - ../../../environments/single-node/sql-server.yaml
+release:
+  name: sql-server
+  namespace: job-funnel
+tests:
+  - it: stores the data in k3s's local-path volumes, on the node's data volume
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.storageClassName
+          value: local-path
+
+  - it: takes its secret from the parameters the deployment reads
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MSSQL_SA_PASSWORD
+            valueFrom: { secretKeyRef: { name: sql-server-parameters, key: MSSQL_SA_PASSWORD } }
+
+  - it: is reachable in the namespace as sql-server
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: sql-server

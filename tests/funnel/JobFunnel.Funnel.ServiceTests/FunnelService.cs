@@ -1,0 +1,76 @@
+using JobFunnel.Funnel.Application.Tenancy;
+using JobFunnel.Funnel.Domain.Opportunities;
+using JobFunnel.Funnel.Domain.Tenancy;
+using JobFunnel.Funnel.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Testcontainers.MsSql;
+
+[assembly: AssemblyFixture(typeof(JobFunnel.Funnel.ServiceTests.FunnelService))]
+
+namespace JobFunnel.Funnel.ServiceTests;
+
+/// <summary>
+/// The Funnel service as an outside observer sees it: its HTTP API, over a real SQL Server
+/// migrated and seeded the way the deployment does it. One instance serves every test; tests
+/// that need data of their own write it under a tenant of their own.
+/// </summary>
+public sealed class FunnelService : IAsyncLifetime
+{
+    // The image the cluster runs (deploy/environments/single-node/sql-server.yaml).
+    private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04";
+
+    private readonly MsSqlContainer _sqlServer = new MsSqlBuilder(SqlServerImage)
+        .WithEnvironment("MSSQL_PID", "Express")
+        .Build();
+
+    private WebApplicationFactory<Program>? _factory;
+
+    public WebApplicationFactory<Program> Factory => _factory ?? throw new InvalidOperationException("The service has not started.");
+
+    public string ConnectionString { get; private set; } = "";
+
+    public async ValueTask InitializeAsync()
+    {
+        await _sqlServer.StartAsync();
+        ConnectionString = new SqlConnectionStringBuilder(_sqlServer.GetConnectionString()) { InitialCatalog = "Funnel" }.ConnectionString;
+
+#pragma warning disable CA2000 // Disposed in DisposeAsync.
+        _factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:Funnel", ConnectionString));
+#pragma warning restore CA2000
+
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<FunnelDatabase>().MigrateAsync(CancellationToken.None);
+    }
+
+    /// <summary>
+    /// The service as it is when every request resolves to <paramref name="tenant"/>.
+    /// </summary>
+    public WebApplicationFactory<Program> ForTenant(TenantId tenant) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddScoped<ITenantContext>(_ => new FixedTenantContext(tenant))));
+
+    /// <summary>
+    /// Stores opportunities for a tenant, as the commands that create them will.
+    /// </summary>
+    public async Task ArrangeAsync(TenantId tenant, params Opportunity[] opportunities)
+    {
+        await using var scope = ForTenant(tenant).Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<FunnelDbContext>();
+        db.Opportunities.AddRange(opportunities);
+        await db.SaveChangesAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_factory is not null)
+        {
+            await _factory.DisposeAsync();
+        }
+
+        await _sqlServer.DisposeAsync();
+    }
+}

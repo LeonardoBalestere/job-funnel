@@ -1,0 +1,114 @@
+{{- $secret := required "secrets.name is required: the Secret with MSSQL_SA_PASSWORD" .Values.secrets.name -}}
+{{- $fullname := include "sql-server.fullname" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "sql-server.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $fullname }}
+  replicas: 1
+  revisionHistoryLimit: 3
+  # One pod at a time: an update stops the running SQL Server before starting the new one, since
+  # the node cannot hold two (ADR 0010) and both cannot open the same files.
+  updateStrategy:
+    type: RollingUpdate
+  # The data outlives the release: uninstalling or scaling down never deletes the volume.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "sql-server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sql-server.labels" . | nindent 8 }}
+      {{- with .Values.secrets.checksum }}
+      annotations:
+        job-funnel/secrets-checksum: {{ . | quote }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Time to checkpoint and close the databases cleanly on a stop.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        # The image's mssql user; the volume is made writable for its group.
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sql-server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: tds
+              containerPort: 1433
+              protocol: TCP
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: MSSQL_PID
+              value: {{ .Values.edition | quote }}
+            - name: MSSQL_MEMORY_LIMIT_MB
+              value: {{ .Values.memoryLimitMb | quote }}
+            - name: MSSQL_SA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: MSSQL_SA_PASSWORD
+          # Recovery after an interruption can take minutes, so startup allows five; afterwards
+          # liveness restarts a server that stops accepting connections.
+          startupProbe:
+            tcpSocket:
+              port: tds
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            tcpSocket:
+              port: tds
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: tds
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              # The sqlservr binary carries this file capability and does not start without it.
+              add: [NET_BIND_SERVICE]
+          volumeMounts:
+            - name: data
+              mountPath: /var/opt/mssql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "sql-server.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.storage.className }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}

@@ -1,0 +1,70 @@
+{{- if .Values.migrations.enabled -}}
+{{- $tag := required "image.tag is required: the commit the image was built from" .Values.image.tag -}}
+{{- $repository := required "image.repository is required" .Values.image.repository -}}
+# Migrates the database and seeds the demonstration tenant with the release's own image, before
+# Helm touches the Deployment: a deployment step, never part of the service's start-up. Helm waits
+# for it, and a failed migration fails the deployment with the running pods untouched.
+#
+# The pods still running the previous version keep serving during and after the migration, so a
+# migration must be one the previous version can live with: add before removing.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "funnel-api.fullname" . }}-migrations
+  labels:
+    {{- include "funnel-api.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrations
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    # A failed Job is kept until the next deployment, for its logs.
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  # Retries a migration that fails on a transient error, such as SQL Server still starting.
+  backoffLimit: 2
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        {{- include "funnel-api.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrations
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrations
+          image: "{{ $repository }}:{{ $tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate]
+          {{- with .Values.env }}
+          env:
+            {{- range $name, $value := . }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- end }}
+          {{- with .Values.secrets.name }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

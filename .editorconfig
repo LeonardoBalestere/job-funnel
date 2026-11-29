@@ -64,3 +64,7 @@ dotnet_diagnostic.CA1707.severity = none
 # Test code is not public API and does not run on a synchronization context
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA2007.severity = none
+
+# EF Core migrations are generated; only the tenant isolation calls in them are written by hand.
+[src/**/Persistence/Migrations/*.cs]
+generated_code = true

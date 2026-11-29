@@ -6,9 +6,10 @@ A merge to `main` puts the Funnel API live on the single-node k3s cluster of [AD
 |---|---|
 | [`charts/funnel-api/`](./charts/funnel-api) | The Funnel API: Deployment, Service, Ingress and the HTTP-to-HTTPS redirect |
 | [`charts/platform/`](./charts/platform) | What every service shares on top of cert-manager: the Let's Encrypt `ClusterIssuer` |
+| [`charts/sql-server/`](./charts/sql-server) | SQL Server Express, Funnel's data store, as a single-pod StatefulSet on a persistent volume |
 | [`environments/single-node/`](./environments/single-node) | The values of the single-node cluster, one file per release. The managed cluster (ADR 0010) gets its own directory |
 | [`pipeline/deploy.sh`](./pipeline/deploy.sh) | Runs in the pipeline: sends the deployment to the node and waits for it |
-| [`node/deploy.sh`](./node/deploy.sh) | Runs on the node: installs Helm, deploys cert-manager and the platform, copies the secrets, deploys the service |
+| [`node/deploy.sh`](./node/deploy.sh) | Runs on the node: installs Helm, deploys cert-manager, the platform and SQL Server, copies the secrets, deploys the service |
 
 The image is built from [`src/funnel/JobFunnel.Funnel.Api/Dockerfile`](../src/funnel/JobFunnel.Funnel.Api/Dockerfile): a chiseled ASP.NET runtime, with no shell, running as a non-root user.
 
@@ -20,10 +21,25 @@ The `Funnel API image and deployment` job of the [CI workflow](../.github/workfl
 2. The job exchanges its GitHub OIDC token for the deploy role ([`infra/base/deploy.tf`](../infra/base/deploy.tf)). The role trusts only this repository's `main` branch, and no AWS keys are stored anywhere.
 3. The image is pushed to `job-funnel/funnel-api` in ECR, tagged with the commit. Tags are immutable; a re-run finds the image already there and does not push it again.
 4. [`pipeline/deploy.sh`](./pipeline/deploy.sh) finds the node by its tag and sends it, through Systems Manager Run Command, a script that carries this commit's charts, values and [`node/deploy.sh`](./node/deploy.sh) inline. The cluster's API is never exposed.
-5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service. If the new pod does not become ready within five minutes, Helm rolls back to the running release and the command fails.
-6. The pipeline prints the node's output and fails if the command failed. It then waits for `https://<api host>/health` to answer `Healthy` with a valid certificate, and checks that `http://` answers with a permanent redirect to it.
+5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
+6. Before Helm touches the service's Deployment, a Job runs the new image with `migrate`: it applies the pending EF Core migrations and seeds the demonstration tenant, then exits. The API never migrates at start-up. If the migration fails, or the new pod does not become ready within ten minutes, Helm rolls back to the running release and the command fails; a failed migration Job is kept until the next deployment, for its logs.
+7. The pipeline prints the node's output and fails if the command failed. It then waits for `https://<api host>/health` to answer `Healthy` with a valid certificate, and checks that `http://` answers with a permanent redirect to it.
 
-Rolling updates start the new pod before stopping the old one, so a deployment has no downtime. One extra pod of the API fits on the 8 GB node; the data stores, when they arrive, are not updated this way.
+Rolling updates start the new pod before stopping the old one, so a deployment has no downtime. One extra pod of the API fits on the 8 GB node; SQL Server does not, so a change to its chart or its image stops it before starting the new one, and the API is not ready for the minute it takes.
+
+The previous version of the API keeps serving while the migration runs and until the new pod is ready, and keeps running if the deployment is rolled back. A migration must therefore be one the previous version can live with: add a column or table first, and remove the old one in a later release. A rollback does not undo a migration.
+
+## SQL Server
+
+SQL Server 2025 Express runs as the `sql-server` StatefulSet in the `job-funnel` namespace, reachable inside the cluster as `sql-server:1433`. Its data is a `local-path` volume, which k3s keeps under its data directory on the node's data volume ([`infra/base/templates/node-start.sh.tftpl`](../infra/base/templates/node-start.sh.tftpl)), so it survives an instance replacement; the volume is retained if the release is uninstalled. It requests and is limited to 2 GiB, the minimum SQL Server starts with, and its memory manager is capped at 1.5 GB.
+
+Every table of the `Funnel` database carries the tenant, and row-level security confines each connection to the tenant it was bound to ([Funnel ADR 0001](../src/funnel/docs/adr/0001-tenant-isolation-through-row-level-security.md)). To read the tables by hand, bind the session first, or they look empty:
+
+```sql
+EXEC sys.sp_set_session_context @key = N'TenantId', @value = '<tenant id>', @read_only = 1;
+```
+
+Backups are not in place yet; they are a separate piece of work.
 
 ## HTTPS
 
@@ -38,6 +54,8 @@ Secrets live in Parameter Store, never in the repository or the pipeline. Each p
 ```sh
 aws ssm put-parameter --type SecureString --name /job-funnel/funnel-api/ConnectionStrings__Funnel --value '<connection string>'
 ```
+
+The data stores follow the same rule under their own path: SQL Server's parameters are under `/job-funnel/sql-server/` and become the `sql-server-parameters` Secret. A data store's required parameters are checked before anything is deployed; a missing one fails the deployment with its name.
 
 The node reads them with its own role at every deployment, which may read only `/job-funnel/*` ([`infra/base/node.tf`](../infra/base/node.tf)), and writes them to the `funnel-api-parameters` Secret. The values never pass through the pipeline, the command or its output. A changed secret restarts the pods at the next deployment; a parameter removed from the store is removed from the Secret. Use the account's default `aws/ssm` key for `SecureString` parameters: its key policy already allows decryption through Parameter Store.
 
@@ -58,14 +76,26 @@ Once, after the base infrastructure is applied ([`infra/README.md`](../infra/REA
 
    None of them is secret. Without them, the job fails on `main` with a message naming them.
 
-Every merge to `main` then deploys. The first deployment takes longer: it installs Helm and cert-manager, and waits for the first certificate.
+3. Create SQL Server's administrator password and the API's connection string, with the same password. The password must meet SQL Server's policy: at least eight characters, from three of upper case, lower case, digits and symbols.
+
+   ```sh
+   aws ssm put-parameter --type SecureString --name /job-funnel/sql-server/MSSQL_SA_PASSWORD --value '<password>'
+   ```
+
+   ```sh
+   aws ssm put-parameter --type SecureString --name /job-funnel/funnel-api/ConnectionStrings__Funnel --value 'Server=sql-server,1433;Database=Funnel;User Id=sa;Password=<password>;Encrypt=True;TrustServerCertificate=True'
+   ```
+
+   `TrustServerCertificate` is needed because SQL Server presents its own self-signed certificate; the connection never leaves the node. The password is read once, when SQL Server first creates its data; changing the parameter later does not change it.
+
+Every merge to `main` then deploys. The first deployment takes longer: it installs Helm and cert-manager, pulls and starts SQL Server, creates the database, and waits for the first certificate.
 
 ## Checks
 
-The `Helm charts and deployment scripts` job runs on every pull request: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them, ShellCheck, and the tests of both scripts, which run them against stand-ins for `aws`, `kubectl` and `helm`. Locally, with Helm and the helm-unittest plugin:
+The `Helm charts and deployment scripts` job runs on every pull request, over the three charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them, ShellCheck, and the tests of both scripts, which run them against stand-ins for `aws`, `kubectl` and `helm`. Locally, with Helm and the helm-unittest plugin:
 
 ```sh
-helm unittest deploy/charts/funnel-api deploy/charts/platform
+helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server
 ```
 
 ```sh
@@ -84,6 +114,7 @@ Dependabot does not track these; bump them by hand:
 |---|---|
 | Helm | `HELM_VERSION` in [`node/deploy.sh`](./node/deploy.sh) and in the CI workflow, and the stand-ins in both scripts' tests |
 | cert-manager | `CERT_MANAGER_VERSION` in [`node/deploy.sh`](./node/deploy.sh) |
+| SQL Server | `image.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml), and `SqlServerImage` in the Funnel service tests, which must run the same image |
 | helm-unittest, kubeconform | The `deployment-checks` job of the CI workflow |
 | ECR credential provider | `ecr_credential_provider` in [`infra/base/variables.tf`](../infra/base/variables.tf), with the SHA-256 published next to the binary |
 
@@ -97,6 +128,14 @@ sudo k3s kubectl -n job-funnel get pods,ingress,certificate
 
 ```sh
 sudo k3s kubectl -n job-funnel describe certificate funnel-api-tls
+```
+
+```sh
+sudo k3s kubectl -n job-funnel logs job/funnel-api-migrations
+```
+
+```sh
+sudo k3s kubectl -n job-funnel logs statefulset/sql-server
 ```
 
 The Run Command history in the Systems Manager console keeps each deployment's command and output.

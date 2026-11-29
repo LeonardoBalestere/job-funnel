@@ -40,8 +40,23 @@ jobs:
       - name: Check style
         run: dotnet format --verify-no-changes --no-restore --verbosity diagnostic
 
+      # The service tests start SQL Server in Docker with Testcontainers.
       - name: Test
         run: dotnet test --no-build --configuration Release
+
+      # The /v1 contract the web app generates its types from (ADR 0011). The build runs the API's
+      # entry point just far enough to describe its endpoints; it needs no database.
+      - name: Generate the OpenAPI document
+        run: >
+          dotnet build src/funnel/JobFunnel.Funnel.Api --no-restore --configuration Release
+          -p:OpenApiGenerateDocuments=true -p:OpenApiDocumentsDirectory="$RUNNER_TEMP/openapi"
+
+      - name: Publish the OpenAPI document
+        uses: actions/upload-artifact@v7
+        with:
+          name: openapi-funnel-v1
+          path: ${{ runner.temp }}/openapi/funnel.json
+          if-no-files-found: error
 
   # A separate job, because the SonarQube scanner turns off warnings-as-errors for the build it wraps.
   quality-gate:
@@ -139,10 +154,11 @@ jobs:
           helm lint --strict charts/funnel-api --values environments/single-node/funnel-api.yaml \
             --set image.repository=registry.example/funnel-api,image.tag=test,ingress.host=api.example.com
           helm lint --strict charts/platform --values environments/single-node/platform.yaml
+          helm lint --strict charts/sql-server --values environments/single-node/sql-server.yaml
 
       - name: Test the charts
         working-directory: deploy
-        run: helm unittest charts/funnel-api charts/platform
+        run: helm unittest charts/funnel-api charts/platform charts/sql-server
 
       # Renders the single-node environment as it is deployed, for the schema check and Trivy.
       - name: Render the single-node environment
@@ -155,6 +171,9 @@ jobs:
             >"$RUNNER_TEMP/rendered/funnel-api.yaml"
           helm template platform charts/platform --namespace cert-manager \
             --values environments/single-node/platform.yaml >"$RUNNER_TEMP/rendered/platform.yaml"
+          helm template sql-server charts/sql-server --namespace job-funnel \
+            --values environments/single-node/sql-server.yaml --set secrets.checksum=test \
+            >"$RUNNER_TEMP/rendered/sql-server.yaml"
 
       # Traefik's and cert-manager's resources have no schema in the default catalog; they are
       # checked by the chart tests instead.
@@ -186,7 +205,7 @@ jobs:
     name: Funnel API image and deployment
     needs: [build-and-test, quality-gate, deployment-checks]
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     permissions:
       contents: read

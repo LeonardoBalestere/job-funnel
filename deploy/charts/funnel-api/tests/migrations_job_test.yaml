@@ -1,0 +1,61 @@
+suite: migrations job
+templates:
+  - templates/migrations-job.yaml
+set:
+  image.repository: 111122223333.dkr.ecr.us-east-1.amazonaws.com/job-funnel/funnel-api
+  image.tag: 0123456789abcdef0123456789abcdef01234567
+  secrets.name: funnel-api-parameters
+tests:
+  - it: migrates with the image being deployed
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: 111122223333.dkr.ecr.us-east-1.amazonaws.com/job-funnel/funnel-api:0123456789abcdef0123456789abcdef01234567
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [migrate]
+
+  - it: runs before the deployment is installed or upgraded, and is replaced on the next one
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+
+  - it: connects with the service's own secrets
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content: { secretRef: { name: funnel-api-parameters } }
+
+  - it: runs once, without restarting in place, and gives up in bounded time
+    asserts:
+      - equal:
+          path: spec.template.spec.restartPolicy
+          value: Never
+      - equal:
+          path: spec.backoffLimit
+          value: 2
+      - isNotNullOrEmpty:
+          path: spec.activeDeadlineSeconds
+
+  - it: runs as the image's non-root user, with a read-only file system and no privileges
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+
+  - it: can be turned off
+    set:
+      migrations.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

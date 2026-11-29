@@ -20,7 +20,8 @@ internal static class HealthCheckEndpoints
 
     public static IServiceCollection AddFunnelHealthChecks(this IServiceCollection services)
     {
-        services.AddHealthChecks();
+        services.AddHealthChecks()
+            .AddCheck<SqlServerHealthCheck>("sql-server", timeout: TimeSpan.FromSeconds(2), tags: [ReadinessTag]);
         return services;
     }
 

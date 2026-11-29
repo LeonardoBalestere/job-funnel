@@ -12,7 +12,8 @@
 #   AWS_REGION        the region of Parameter Store
 #
 # The service's secrets are the parameters under /job-funnel/<release>/: each becomes an
-# environment variable named after the last part of the parameter's name.
+# environment variable named after the last part of the parameter's name. The data stores the
+# service uses are deployed before it, each with its own parameters under /job-funnel/<store>/.
 set -Eeuo pipefail
 
 : "${RELEASE:?}" "${ENVIRONMENT:?}" "${IMAGE_REPOSITORY:?}" "${IMAGE_TAG:?}" "${API_HOSTNAME:?}" "${AWS_REGION:?}"
@@ -20,8 +21,9 @@ set -Eeuo pipefail
 HELM_VERSION=v3.22.1
 CERT_MANAGER_VERSION=v1.21.3
 NAMESPACE=job-funnel
-PARAMETER_PATH="/job-funnel/$RELEASE"
-SECRET_NAME="$RELEASE-parameters"
+# The data stores every service shares, with the parameters each cannot start without.
+SQL_SERVER_RELEASE=sql-server
+SQL_SERVER_REQUIRED_PARAMETERS=(MSSQL_SA_PASSWORD)
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
@@ -92,15 +94,16 @@ deploy_platform() {
     --wait --timeout 2m --history-max 5
 }
 
-# Copies the service's parameters into a Secret, read with the node's role. Values go from Parameter
-# Store to the cluster through files only this script can read, never through the command line or
-# the command's output. A parameter removed from the store is removed from the Secret.
+# Copies a release's parameters, under /job-funnel/<release>/, into its Secret, read with the node's
+# role. Values go from Parameter Store to the cluster through files only this script can read, never
+# through the command line or the command's output. A parameter removed from the store is removed
+# from the Secret. The parameters named after the release must exist, or nothing is changed.
 sync_secrets() {
-  local dir
+  local release=$1 required=("${@:2}") dir key
   dir=$(mktemp -d)
   chmod 700 "$dir"
 
-  aws ssm get-parameters-by-path --path "$PARAMETER_PATH" --with-decryption --output json \
+  aws ssm get-parameters-by-path --path "/job-funnel/$release" --with-decryption --output json \
     --query 'Parameters[].{Name: Name, Value: Value}' |
     python3 -c '
 import json, os, re, sys
@@ -116,32 +119,55 @@ for parameter in json.load(sys.stdin) or []:
     print(key)
 ' "$dir" | sed 's/^/  secret: /'
 
-  # A service without parameters still gets its Secret, empty, so the chart can always refer to it.
+  for key in "${required[@]}"; do
+    if [[ ! -f "$dir/$key" ]]; then
+      rm -rf "$dir"
+      log "the parameter /job-funnel/$release/$key is required; see deploy/README.md"
+      return 1
+    fi
+  done
+
+  # A release without parameters still gets its Secret, empty, so the chart can always refer to it.
   local from_files=()
   if [[ -n "$(ls -A "$dir")" ]]; then
     from_files=(--from-file="$dir")
   fi
-  kubectl create secret generic "$SECRET_NAME" --namespace "$NAMESPACE" "${from_files[@]}" \
+  kubectl create secret generic "$release-parameters" --namespace "$NAMESPACE" "${from_files[@]}" \
     --dry-run=client --output yaml | apply
   rm -rf "$dir"
 }
 
 secrets_checksum() {
-  kubectl get secret "$SECRET_NAME" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1
+  kubectl get secret "$1-parameters" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1
+}
+
+# SQL Server, on its persistent volume. Unchanged, it is a no-op; changed, the one pod is replaced,
+# so SQL Server is down for the minute it takes to restart. Waits until it accepts connections, so
+# the service's migrations, which run next, find it.
+deploy_sql_server() {
+  sync_secrets "$SQL_SERVER_RELEASE" "${SQL_SERVER_REQUIRED_PARAMETERS[@]}"
+  log "deploying SQL Server"
+  helm upgrade --install "$SQL_SERVER_RELEASE" "$DEPLOY_DIR/charts/$SQL_SERVER_RELEASE" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$SQL_SERVER_RELEASE.yaml" \
+    --set-string "secrets.checksum=$(secrets_checksum "$SQL_SERVER_RELEASE")" \
+    --atomic --wait --timeout 10m --history-max 5
 }
 
 deploy_service() {
+  sync_secrets "$RELEASE"
   log "deploying $RELEASE at $IMAGE_TAG"
-  # --atomic rolls back to the running release when the new one does not become ready in time, so a
-  # failed deployment leaves the service as it was and fails the pipeline.
+  # The chart migrates the database first, in a Job Helm waits for. --atomic rolls back to the
+  # running release when the migration fails or the new pods do not become ready in time, so a
+  # failed deployment leaves the service running as it was and fails the pipeline.
   helm upgrade --install "$RELEASE" "$DEPLOY_DIR/charts/$RELEASE" \
     --namespace "$NAMESPACE" \
     --values "$VALUES_DIR/$RELEASE.yaml" \
     --set-string "image.repository=$IMAGE_REPOSITORY" \
     --set-string "image.tag=$IMAGE_TAG" \
     --set-string "ingress.host=$API_HOSTNAME" \
-    --set-string "secrets.checksum=$(secrets_checksum)" \
-    --atomic --wait --timeout 5m --history-max 10
+    --set-string "secrets.checksum=$(secrets_checksum "$RELEASE")" \
+    --atomic --wait --timeout 10m --history-max 10
 
   kubectl get pods --namespace "$NAMESPACE" --selector "app.kubernetes.io/instance=$RELEASE"
 }
@@ -150,6 +176,6 @@ wait_for_cluster
 install_helm
 deploy_platform
 kubectl create namespace "$NAMESPACE" --dry-run=client --output yaml | apply
-sync_secrets
+deploy_sql_server
 deploy_service
 log "deployed $RELEASE at $IMAGE_TAG"
