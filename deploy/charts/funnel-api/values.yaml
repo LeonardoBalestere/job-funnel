@@ -40,5 +40,9 @@ secrets:
   # A digest of the Secret's contents, so a changed secret restarts the pods.
   checksum: ""
 
+migrations:
+  # Runs `migrate` with the release's image before each deployment (templates/migrations-job.yaml).
+  enabled: true
+
 # Non-secret environment variables, as name: value.
 env: {}

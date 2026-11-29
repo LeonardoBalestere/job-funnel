@@ -100,7 +100,7 @@ Aggregate root.
 | `lastFollowUpAt` | date-time | Set when the owner records a follow-up |
 | `createdAt`, `updatedAt` | date-time | |
 | `version` | integer | Concurrency control; carried by events |
-| Posting snapshot | columns | `title`, `company`, `url`, `location`, `workMode`, `level`, `international`, `salaryText`, `channel`, `origin`, `fitScore`, `fitReason`, `publishedAt`, `postingVersion` |
+| Posting snapshot | columns | `title`, `company`, `url`, `location`, `workMode`, `level`, `international`, `salaryText`, `channel`, `origin`, `fitScore`, `fitReason`, `publishedAt`, `terms`, `postingVersion`. `terms` holds the canonical names only, so the funnel can be searched by them |
 
 `discardReason` is one of `NotInterested`, `RejectedByCompany`, `NoResponse`, `PostingClosed`, `OfferDeclined`, `Duplicate`.
 

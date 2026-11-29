@@ -1,0 +1,10 @@
+# SQL Server on the single-node k3s cluster (ADR 0010). k3s keeps its state, local-path volumes
+# included, under its data directory on the data volume (infra/base/templates/node-start.sh.tftpl),
+# so the database survives an instance replacement. The deployment adds the secrets' checksum.
+storage:
+  className: local-path
+  size: 10Gi
+
+secrets:
+  # Created by the deployment from the parameters under /job-funnel/sql-server.
+  name: sql-server-parameters

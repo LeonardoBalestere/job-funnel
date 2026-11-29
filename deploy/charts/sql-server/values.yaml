@@ -1,0 +1,35 @@
+# Defaults for every environment. Per-environment values live in deploy/environments/, and the
+# deployment sets the secrets' checksum.
+
+image:
+  # Funnel's service tests run against the same image (tests/funnel/JobFunnel.Funnel.ServiceTests).
+  repository: mcr.microsoft.com/mssql/server
+  tag: 2025-CU11-ubuntu-24.04
+  pullPolicy: IfNotPresent
+
+# The free edition the system may use in production (ADR 0010).
+edition: Express
+
+# SQL Server refuses to start with less than 2 GB, so the limit is the minimum and is requested in
+# full. Its own memory manager is capped below the limit, leaving room for what it allocates
+# outside the buffer pool; Express uses at most about 1.4 GB of buffer pool in any case.
+resources:
+  requests:
+    cpu: 100m
+    memory: 2Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+memoryLimitMb: 1536
+
+storage:
+  # The storage class of the data volume. Empty: the cluster's default.
+  className: ""
+  size: 10Gi
+
+secrets:
+  # An existing Secret with the MSSQL_SA_PASSWORD key. The deployment creates it from Parameter
+  # Store; nothing secret is in values.
+  name: ""
+  # A digest of the Secret's contents, so a changed secret restarts the pod.
+  checksum: ""

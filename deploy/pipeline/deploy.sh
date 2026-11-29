@@ -13,8 +13,9 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Run Command limits a command's parameters to 64 KB; the bundle is a few KB.
 MAX_COMMAND_BYTES=48000
-# Long enough for a first deployment on a new instance: k3s, Helm and cert-manager, then the service.
-EXECUTION_TIMEOUT_SECONDS=1200
+# Long enough for a first deployment on a new instance: k3s, Helm, cert-manager, pulling and starting
+# SQL Server, then the service and its migrations.
+EXECUTION_TIMEOUT_SECONDS=2400
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 

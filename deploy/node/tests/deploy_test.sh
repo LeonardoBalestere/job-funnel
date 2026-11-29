@@ -6,15 +6,20 @@ set -uo pipefail
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/deploy.sh"
 failures=0
 
-# Writes the stand-ins into $1/bin. The parameters aws returns are in $1/parameters.json.
+# Writes the stand-ins into $1/bin. The parameters aws returns for /job-funnel/<release> are in
+# $1/parameters/<release>.json; SQL Server's start with its required password.
 make_stubs() {
   local root=$1
-  mkdir -p "$root/bin"
+  mkdir -p "$root/bin" "$root/parameters"
+  echo '[{"Name": "/job-funnel/sql-server/MSSQL_SA_PASSWORD", "Value": "sa p4ssword"}]' >"$root/parameters/sql-server.json"
+  echo '[]' >"$root/parameters/funnel-api.json"
 
   cat >"$root/bin/aws" <<STUB
 #!/bin/bash
 echo "aws \$*" >>"$root/calls"
-cat "$root/parameters.json"
+for arg in "\$@"; do
+  case "\$arg" in /job-funnel/*) cat "$root/parameters/\${arg#/job-funnel/}.json" ;; esac
+done
 STUB
 
   cat >"$root/bin/kubectl" <<STUB
@@ -71,7 +76,7 @@ calls_contain() { grep -qF -- "$2" "$1/calls"; }
 # --- A deployment with two secrets -------------------------------------------------------------
 root=$(mktemp -d)
 make_stubs "$root"
-cat >"$root/parameters.json" <<'JSON'
+cat >"$root/parameters/funnel-api.json" <<'JSON'
 [
   {"Name": "/job-funnel/funnel-api/ConnectionStrings__Funnel", "Value": "Server=sql;Password=s3cret value"},
   {"Name": "/job-funnel/funnel-api/Api__Key", "Value": "line one\nline two"}
@@ -97,14 +102,20 @@ check "a failed rollout is rolled back and waited for" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -F -- '--atomic' | grep -qF -- '--wait'"
 check "a changed secret restarts the pods" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -qE -- '--set-string secrets.checksum=[0-9a-f]{64}'"
-check "cert-manager and the issuer are deployed before the service" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform funnel-api '"
+check "cert-manager, the issuer and SQL Server are deployed before the service" \
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server funnel-api '"
+check "SQL Server's secrets are read from its own path" \
+  calls_contain "$root" "aws ssm get-parameters-by-path --path /job-funnel/sql-server --with-decryption"
+check "SQL Server's password becomes a key of its own secret" \
+  grep -qxF "MSSQL_SA_PASSWORD=sa p4ssword" "$root/secret"
+check "SQL Server is deployed with this environment's values and waited for" \
+  bash -c "grep '^helm upgrade --install sql-server ' '$root/calls' | grep -F 'environments/single-node/sql-server.yaml' | grep -qF -- '--wait'"
+check "the SQL Server password is never passed on a command line" bash -c "! grep -q 'p4ssword' '$root/calls'"
 rm -rf "$root"
 
 # --- A service without secrets ------------------------------------------------------------------
 root=$(mktemp -d)
 make_stubs "$root"
-echo '[]' >"$root/parameters.json"
 run_deploy "$root"
 status=$?
 check "a service without parameters is deployed with an empty secret" test "$status" -eq 0
@@ -114,17 +125,27 @@ rm -rf "$root"
 # --- A parameter that cannot be an environment variable -----------------------------------------
 root=$(mktemp -d)
 make_stubs "$root"
-echo '[{"Name": "/job-funnel/funnel-api/not-a-variable", "Value": "x"}]' >"$root/parameters.json"
+echo '[{"Name": "/job-funnel/funnel-api/not-a-variable", "Value": "x"}]' >"$root/parameters/funnel-api.json"
 run_deploy "$root"
 status=$?
 check "a parameter whose name is not an environment variable fails the deployment" test "$status" -ne 0
 check "and the service is not deployed" bash -c "! grep -q '^helm upgrade --install funnel-api ' '$root/calls'"
 rm -rf "$root"
 
+# --- SQL Server without its password ------------------------------------------------------------
+root=$(mktemp -d)
+make_stubs "$root"
+echo '[]' >"$root/parameters/sql-server.json"
+run_deploy "$root"
+status=$?
+check "a missing SQL Server password fails the deployment" test "$status" -ne 0
+check "and names the parameter" grep -qF "/job-funnel/sql-server/MSSQL_SA_PASSWORD is required" "$root/output"
+check "and neither SQL Server nor the service is deployed" bash -c "! grep -qE '^helm upgrade --install (sql-server|funnel-api) ' '$root/calls'"
+rm -rf "$root"
+
 # --- A rollout that fails -----------------------------------------------------------------------
 root=$(mktemp -d)
 make_stubs "$root"
-echo '[]' >"$root/parameters.json"
 HELM_FAILS=1 run_deploy "$root"
 status=$?
 check "a failed rollout fails the deployment" test "$status" -ne 0

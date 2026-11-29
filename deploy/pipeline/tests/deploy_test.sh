@@ -40,7 +40,10 @@ STUB
   # On the node, the deployment's own tools: it records what reached it.
   cat >"$root/node-bin/aws" <<'STUB'
 #!/bin/bash
-echo '[]'
+case "$*" in
+  *"--path /job-funnel/sql-server "*) echo '[{"Name": "/job-funnel/sql-server/MSSQL_SA_PASSWORD", "Value": "x"}]' ;;
+  *) echo '[]' ;;
+esac
 STUB
   cat >"$root/node-bin/kubectl" <<'STUB'
 #!/bin/bash
@@ -91,7 +94,7 @@ check "the command runs the node's deployment of this commit's image" \
 check "with the charts and values sent with it" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/node-calls' | grep -F -- '--set-string image.tag=0123abc' | grep -qF 'environments/single-node/funnel-api.yaml'"
 check "the node's output is printed in the pipeline" grep -qF "deployed funnel-api at 0123abc" "$root/output"
-check "the command has an execution timeout" test "$(jq -r '.executionTimeout[0]' "$root/parameters.json")" = 1200
+check "the command has an execution timeout" test "$(jq -r '.executionTimeout[0]' "$root/parameters.json")" = 2400
 check "the bundle leaves the tests behind" bash -c "! grep -q deploy_test '$root/command.sh'"
 rm -rf "$root"
 

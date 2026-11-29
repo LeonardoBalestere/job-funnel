@@ -17,15 +17,42 @@ It has one real user and a public, read-only demonstration mode with fictitious 
 
 ## Running locally
 
-Requires the .NET 10 SDK. The service-boundary tests use Docker through Testcontainers once they touch a data store.
+Requires the .NET 10 SDK, and Docker for the service-boundary tests, which start SQL Server with Testcontainers.
 
 ```sh
 dotnet build
 dotnet test
+```
+
+To run Funnel, start SQL Server, migrate and seed the database, then start the API:
+
+```sh
+docker run -d --name funnel-sql -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_PID=Express -e 'MSSQL_SA_PASSWORD=<password>' mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
+```
+
+```sh
+export ConnectionStrings__Funnel='Server=localhost;Database=Funnel;User Id=sa;Password=<password>;TrustServerCertificate=True'
+```
+
+```sh
+dotnet run --project src/funnel/JobFunnel.Funnel.Api -- migrate
+```
+
+```sh
 dotnet run --project src/funnel/JobFunnel.Funnel.Api
 ```
 
-Funnel answers `/health/live` and `/health/ready` for the Kubernetes probes, and `/health` with the result of every check.
+Funnel answers `/health/live` and `/health/ready` for the Kubernetes probes, and `/health` with the result of every check; readiness includes SQL Server. `GET /v1/opportunities` lists the demonstration tenant's opportunities, and `/openapi/v1.json` is the API's contract. A schema change is a new EF Core migration:
+
+```sh
+dotnet tool restore
+```
+
+```sh
+dotnet ef migrations add <Name> --project src/funnel/JobFunnel.Funnel.Infrastructure --output-dir Persistence/Migrations
+```
+
+A migration that creates a table adds it to the tenant isolation policy ([Funnel ADR 0001](./src/funnel/docs/adr/0001-tenant-isolation-through-row-level-security.md)).
 
 To build and run its image:
 
@@ -36,4 +63,4 @@ docker run --rm -p 8080:8080 funnel-api
 
 ## Status
 
-Phase 1 has started: the Funnel walking skeleton and its CI are in place. See the [roadmap](./docs/roadmap.md).
+Phase 1 is under way: Funnel is deployed by the pipeline and serves the demonstration tenant's opportunities from SQL Server. See the [roadmap](./docs/roadmap.md).

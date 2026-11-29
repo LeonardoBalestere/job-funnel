@@ -1,0 +1,100 @@
+suite: statefulset
+templates:
+  - templates/statefulset.yaml
+set:
+  secrets.name: sql-server-parameters
+release:
+  name: sql-server
+  namespace: job-funnel
+tests:
+  - it: runs SQL Server Express from the pinned image
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: MSSQL_PID, value: Express }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: ACCEPT_EULA, value: "Y" }
+
+  - it: takes the administrator password from the secret the deployment creates
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MSSQL_SA_PASSWORD
+            valueFrom: { secretKeyRef: { name: sql-server-parameters, key: MSSQL_SA_PASSWORD } }
+
+  - it: refuses to render without the secret
+    set:
+      secrets.name: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: secrets.name is required
+
+  - it: keeps its data on a persistent volume that outlives the release
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: data, mountPath: /var/opt/mssql }
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: data
+      - equal:
+          path: spec.persistentVolumeClaimRetentionPolicy
+          value: { whenDeleted: Retain, whenScaled: Retain }
+
+  - it: runs one pod, replaced one at a time
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.updateStrategy.type
+          value: RollingUpdate
+
+  - it: requests the 2 GB SQL Server needs, and caps its memory manager below the limit
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 2Gi
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 2Gi
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: MSSQL_MEMORY_LIMIT_MB, value: "1536" }
+
+  - it: runs as the image's non-root user, with a read-only file system and only the capability it needs
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 10001
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [NET_BIND_SERVICE] }
+
+  - it: is ready only once it accepts a login and answers a query
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
+          pattern: sqlcmd .*-Q "SET NOCOUNT ON; SELECT 1"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command[2]
+          pattern: "-P "
+
+  - it: restarts when the secret changes
+    set:
+      secrets.checksum: abc123
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["job-funnel/secrets-checksum"]
+          value: abc123

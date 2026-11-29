@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sql-server
+description: SQL Server Express for the Funnel service, on the cluster's persistent volume
+type: application
+# The chart is versioned with the repository; the SQL Server image is pinned in values.yaml.
+version: 0.1.0
