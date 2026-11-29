@@ -19,5 +19,9 @@ cainjector:
     requests: { cpu: 10m, memory: 64Mi }
     limits: { memory: 128Mi }
 
+# A post-install job that waits until the webhook accepts requests, so `helm --wait` returns only
+# then and the platform's ClusterIssuer, applied next, is not rejected on a new cluster.
 startupapicheck:
-  enabled: false
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }

@@ -76,6 +76,17 @@ deploy/node/tests/deploy_test.sh
 deploy/pipeline/tests/deploy_test.sh
 ```
 
+## Pinned versions
+
+Dependabot does not track these; bump them by hand:
+
+| What | Where |
+|---|---|
+| Helm | `HELM_VERSION` in [`node/deploy.sh`](./node/deploy.sh) and in the CI workflow, and the stand-ins in both scripts' tests |
+| cert-manager | `CERT_MANAGER_VERSION` in [`node/deploy.sh`](./node/deploy.sh) |
+| helm-unittest, kubeconform | The `deployment-checks` job of the CI workflow |
+| ECR credential provider | `ecr_credential_provider` in [`infra/base/variables.tf`](../infra/base/variables.tf), with the SHA-256 published next to the binary |
+
 ## When a deployment fails
 
 The job's log has the node's output, ending with the namespace's recent events. For more, open a Session Manager session on the node (see [`infra/README.md`](../infra/README.md)) and, inside it:

@@ -113,8 +113,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The same Helm release the node installs (deploy/node/deploy.sh), verified the same way.
-      - name: Install Helm
+      # Helm is the release the node installs (deploy/node/deploy.sh), checked against its published
+      # checksum the same way. The plugin and kubeconform are pinned by version.
+      - name: Install Helm, helm-unittest and kubeconform
         run: |
           archive="helm-$HELM_VERSION-linux-amd64.tar.gz"
           cd "$RUNNER_TEMP"
@@ -190,7 +191,7 @@ jobs:
     env:
       RELEASE: funnel-api
       ENVIRONMENT: single-node
-      IMAGE: funnel-api:${{ github.sha }}
+      LOCAL_IMAGE: funnel-api:${{ github.sha }}
       IMAGE_TAG: ${{ github.sha }}
       DEPLOY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       AWS_REGION: ${{ vars.AWS_REGION }}
@@ -211,7 +212,7 @@ jobs:
           hide-progress: true
 
       - name: Build the image
-        run: docker build --pull --file src/funnel/JobFunnel.Funnel.Api/Dockerfile --tag "$IMAGE" .
+        run: docker build --pull --file src/funnel/JobFunnel.Funnel.Api/Dockerfile --tag "$LOCAL_IMAGE" .
 
       # Fails on any high or critical vulnerability, fixed upstream or not: an image with one is
       # not deployed.
@@ -220,7 +221,7 @@ jobs:
         with:
           version: v0.76.2
           scan-type: image
-          image-ref: ${{ env.IMAGE }}
+          image-ref: ${{ env.LOCAL_IMAGE }}
           severity: HIGH,CRITICAL
           exit-code: "1"
           hide-progress: true
@@ -233,6 +234,7 @@ jobs:
 
       # Exchanges the workflow's OIDC token for the deploy role's temporary credentials. The role
       # trusts only this repository's main branch (infra/base/deploy.tf); there are no stored keys.
+      # Done with the AWS CLI the runner already has, rather than one more third-party action.
       - name: Assume the deploy role
         if: env.DEPLOY == 'true'
         run: |
@@ -271,7 +273,7 @@ jobs:
           fi
 
           aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
-          docker tag "$IMAGE" "$registry/$repository:$IMAGE_TAG"
+          docker tag "$LOCAL_IMAGE" "$registry/$repository:$IMAGE_TAG"
           docker push "$registry/$repository:$IMAGE_TAG"
 
       - name: Deploy
