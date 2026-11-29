@@ -4,6 +4,11 @@
 
 locals {
   github_oidc_host = "token.actions.githubusercontent.com"
+
+  # The immutable subject's form: repo:<owner>@<owner id>/<name>@<repository id>:ref:<ref>.
+  github_owner     = split("/", var.github_repository)[0]
+  github_name      = split("/", var.github_repository)[1]
+  github_oidc_repo = "${local.github_owner}@${var.github_repository_ids.owner}/${local.github_name}@${var.github_repository_ids.repository}"
 }
 
 # One provider per account and URL. If the account already has it, import it; see infra/README.md.
@@ -27,7 +32,7 @@ resource "aws_iam_role" "deploy" {
         # Exact match: pull requests, other branches, tags and environments get a different subject.
         StringEquals = {
           "${local.github_oidc_host}:aud" = "sts.amazonaws.com"
-          "${local.github_oidc_host}:sub" = "repo:${var.github_repository}:ref:refs/heads/main"
+          "${local.github_oidc_host}:sub" = "repo:${local.github_oidc_repo}:ref:refs/heads/main"
         }
       }
     }]

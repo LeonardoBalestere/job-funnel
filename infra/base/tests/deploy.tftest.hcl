@@ -41,7 +41,7 @@ run "only_the_main_branch_of_this_repository_may_assume_the_deploy_role" {
     condition = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition == {
       StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:LeonardoBalestere/job-funnel:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:sub" = "repo:LeonardoBalestere@60142335/job-funnel@1460321707:ref:refs/heads/main"
       }
     }
     error_message = "Trust must be restricted, by exact match, to the main branch of this repository."
