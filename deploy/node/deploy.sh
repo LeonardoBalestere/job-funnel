@@ -59,15 +59,15 @@ wait_for_cluster() {
 # The root volume, where Helm lives, does not survive an instance replacement, so the first
 # deployment on a new instance installs it again.
 install_helm() {
-  if [ "$(helm version --template '{{.Version}}' 2>/dev/null || true)" = "$HELM_VERSION" ]; then
+  if [[ "$(helm version --template '{{.Version}}' 2>/dev/null || true)" = "$HELM_VERSION" ]]; then
     return 0
   fi
   log "installing Helm $HELM_VERSION"
   local dir archive
   dir=$(mktemp -d)
   archive="helm-$HELM_VERSION-linux-amd64.tar.gz"
-  curl -sSfL --retry 5 --retry-all-errors -o "$dir/$archive" "https://get.helm.sh/$archive"
-  curl -sSfL --retry 5 --retry-all-errors -o "$dir/$archive.sha256sum" "https://get.helm.sh/$archive.sha256sum"
+  curl -sSfL --proto =https --proto-redir =https --retry 5 --retry-all-errors -o "$dir/$archive" "https://get.helm.sh/$archive"
+  curl -sSfL --proto =https --proto-redir =https --retry 5 --retry-all-errors -o "$dir/$archive.sha256sum" "https://get.helm.sh/$archive.sha256sum"
   (cd "$dir" && sha256sum --check --strict "$archive.sha256sum")
   tar -xzf "$dir/$archive" -C "$dir" linux-amd64/helm
   install -m 0755 "$dir/linux-amd64/helm" /usr/local/bin/helm
@@ -118,7 +118,7 @@ for parameter in json.load(sys.stdin) or []:
 
   # A service without parameters still gets its Secret, empty, so the chart can always refer to it.
   local from_files=()
-  if [ -n "$(ls -A "$dir")" ]; then
+  if [[ -n "$(ls -A "$dir")" ]]; then
     from_files=(--from-file="$dir")
   fi
   kubectl create secret generic "$SECRET_NAME" --namespace "$NAMESPACE" "${from_files[@]}" \

@@ -131,7 +131,7 @@ check "a failed rollout fails the deployment" test "$status" -ne 0
 check "and prints the namespace's recent events" calls_contain "$root" "kubectl get events --namespace job-funnel"
 rm -rf "$root"
 
-if [ "$failures" -gt 0 ]; then
+if [[ "$failures" -gt 0 ]]; then
   echo "$failures failed"
   exit 1
 fi

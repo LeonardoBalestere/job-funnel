@@ -115,7 +115,7 @@ check "without a running node the deployment fails" test "$status" -ne 0
 check "and sends nothing" bash -c "! grep -q 'send-command' '$root/calls'"
 rm -rf "$root"
 
-if [ "$failures" -gt 0 ]; then
+if [[ "$failures" -gt 0 ]]; then
   echo "$failures failed"
   exit 1
 fi

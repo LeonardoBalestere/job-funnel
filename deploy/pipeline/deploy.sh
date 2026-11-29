@@ -26,7 +26,7 @@ find_node() {
     ids=$(aws ec2 describe-instances \
       --filters Name=tag:JobFunnelRole,Values=node Name=instance-state-name,Values=running \
       --query 'Reservations[].Instances[].InstanceId' --output text)
-    if [ "$(wc -w <<<"$ids")" -eq 1 ]; then
+    if [[ "$(wc -w <<<"$ids")" -eq 1 ]]; then
       echo "$ids"
       return 0
     fi
@@ -59,7 +59,7 @@ send_command() {
   build_command | jq --raw-input --slurp --arg timeout "$EXECUTION_TIMEOUT_SECONDS" \
     '{commands: [.], executionTimeout: [$timeout]}' >"$parameters"
 
-  if [ "$(wc -c <"$parameters")" -gt "$MAX_COMMAND_BYTES" ]; then
+  if [[ "$(wc -c <"$parameters")" -gt "$MAX_COMMAND_BYTES" ]]; then
     log "the deployment command is larger than $MAX_COMMAND_BYTES bytes" >&2
     return 1
   fi
@@ -87,7 +87,7 @@ send_command() {
 wait_for_command() {
   local command_id=$1 instance_id=$2 status deadline
   deadline=$((SECONDS + EXECUTION_TIMEOUT_SECONDS + 120))
-  while [ "$SECONDS" -lt "$deadline" ]; do
+  while [[ "$SECONDS" -lt "$deadline" ]]; do
     sleep 10
     status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$instance_id" \
       --query Status --output text 2>/dev/null || echo Pending)
@@ -98,7 +98,7 @@ wait_for_command() {
     aws ssm get-command-invocation --command-id "$command_id" --instance-id "$instance_id" \
       --query '[StandardOutputContent, StandardErrorContent]' --output text
     log "the deployment ended: $status"
-    [ "$status" = Success ]
+    [[ "$status" = Success ]]
     return
   done
   log "the deployment did not end in time"

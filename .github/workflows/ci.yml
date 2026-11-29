@@ -109,23 +109,28 @@ jobs:
       HELM_VERSION: v3.22.1
       HELM_UNITTEST_VERSION: v1.0.3
       KUBECONFORM_VERSION: v0.7.0
+      KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
 
     steps:
       - uses: actions/checkout@v7
 
       # Helm is the release the node installs (deploy/node/deploy.sh), checked against its published
-      # checksum the same way. The plugin and kubeconform are pinned by version.
+      # checksum the same way. The plugin is pinned by version, and kubeconform by version and by the
+      # checksum of its release archive.
       - name: Install Helm, helm-unittest and kubeconform
         run: |
           archive="helm-$HELM_VERSION-linux-amd64.tar.gz"
           cd "$RUNNER_TEMP"
-          curl -sSfLO "https://get.helm.sh/$archive"
-          curl -sSfLO "https://get.helm.sh/$archive.sha256sum"
+          curl -sSfLO --proto =https --proto-redir =https "https://get.helm.sh/$archive"
+          curl -sSfLO --proto =https --proto-redir =https "https://get.helm.sh/$archive.sha256sum"
           sha256sum --check --strict "$archive.sha256sum"
           tar -xzf "$archive" linux-amd64/helm
           sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
           helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION"
-          GOBIN="$RUNNER_TEMP/bin" go install "github.com/yannh/kubeconform/cmd/kubeconform@$KUBECONFORM_VERSION"
+          curl -sSfL --proto =https --proto-redir =https -o kubeconform.tar.gz             "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz"
+          echo "$KUBECONFORM_SHA256  kubeconform.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf kubeconform.tar.gz -C "$RUNNER_TEMP/bin" kubeconform
           echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
 
       - name: Lint the charts
@@ -287,8 +292,9 @@ jobs:
           for attempt in $(seq 30); do
             if [ "$(curl -sS --max-time 10 "https://$API_HOSTNAME/health" || true)" = Healthy ]; then
               echo "https://$API_HOSTNAME/health answers Healthy"
-              redirect=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://$API_HOSTNAME/health")
-              echo "http://$API_HOSTNAME/health answers $redirect"
+              # Plain HTTP on purpose: this checks that it redirects to HTTPS.
+              redirect=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://$API_HOSTNAME/health") # NOSONAR(githubactions:S5332): checks the redirect to HTTPS
+              echo "http://$API_HOSTNAME/health answers $redirect" # NOSONAR(githubactions:S5332): only prints the URL
               case "$redirect" in
                 "301 https://$API_HOSTNAME/health" | "308 https://$API_HOSTNAME/health") exit 0 ;;
                 *) echo "::error::HTTP does not redirect to HTTPS"; exit 1 ;;
