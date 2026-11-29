@@ -29,7 +29,7 @@ jobs:
         working-directory: infra/${{ matrix.stack }}
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
@@ -55,7 +55,7 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # Fails on any high or critical misconfiguration that is not ignored, with its reason, next
       # to the resource it concerns.
