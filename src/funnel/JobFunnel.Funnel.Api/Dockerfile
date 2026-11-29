@@ -12,6 +12,8 @@ COPY src/funnel/JobFunnel.Funnel.Infrastructure/JobFunnel.Funnel.Infrastructure.
 COPY src/funnel/JobFunnel.Funnel.Api/JobFunnel.Funnel.Api.csproj src/funnel/JobFunnel.Funnel.Api/
 RUN dotnet restore src/funnel/JobFunnel.Funnel.Api/JobFunnel.Funnel.Api.csproj
 
+# The analyzer settings, which mark the EF Core migrations as generated code, as in CI.
+COPY .editorconfig ./
 COPY src/funnel/ src/funnel/
 RUN dotnet publish src/funnel/JobFunnel.Funnel.Api/JobFunnel.Funnel.Api.csproj \
     --no-restore --configuration Release --output /app -p:UseAppHost=false
