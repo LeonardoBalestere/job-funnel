@@ -14,56 +14,62 @@ namespace JobFunnel.Funnel.Infrastructure.Queries;
 /// </summary>
 internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueries
 {
-    private const string Columns = """
-        o.Id, o.PostingId, o.Status, o.DiscardReason, o.Title, o.Company, o.Url, o.Location,
-        o.WorkMode, o.Level, o.International, o.SalaryText, o.Channel, o.Origin, o.FitScore,
-        o.FitReason, o.PublishedAt, o.Terms, o.PostingVersion, o.AppliedAt, o.CreatedAt, o.UpdatedAt
+    // One fixed statement: an empty filter is switched off by its parameter, never by changing the
+    // SQL, so no part of the SQL is built at run time. Search is case and accent insensitive, so
+    // "sao paulo" finds "São Paulo". The counts apply every filter but the status, so the status
+    // tabs keep showing the funnel's shape. RECOMPILE lets SQL Server plan for the filters in use.
+    private const string ListSql = """
+        SELECT o.Id, o.PostingId, o.Status, o.DiscardReason, o.Title, o.Company, o.Url, o.Location,
+               o.WorkMode, o.Level, o.International, o.SalaryText, o.Channel, o.Origin, o.FitScore,
+               o.FitReason, o.PublishedAt, o.Terms, o.PostingVersion, o.AppliedAt, o.CreatedAt, o.UpdatedAt
+        FROM funnel.Opportunities o
+        WHERE (@AnyWorkMode = 1 OR o.WorkMode IN @WorkModes)
+          AND (@Search IS NULL
+               OR o.Title COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+               OR o.Company COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+               OR o.Location COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+               OR EXISTS (SELECT 1 FROM OPENJSON(o.Terms) term
+                          WHERE term.value COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'))
+          AND (@AnyStatus = 1 OR o.Status IN @Statuses)
+        ORDER BY
+            CASE WHEN @SortByFit = 1 AND o.FitScore IS NULL THEN 1 ELSE 0 END,
+            CASE WHEN @SortByFit = 1 THEN o.FitScore END DESC,
+            o.CreatedAt DESC,
+            o.Id
+        OPTION (RECOMPILE);
+
+        SELECT o.Status, COUNT(*) AS Count
+        FROM funnel.Opportunities o
+        WHERE (@AnyWorkMode = 1 OR o.WorkMode IN @WorkModes)
+          AND (@Search IS NULL
+               OR o.Title COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+               OR o.Company COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+               OR o.Location COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+               OR EXISTS (SELECT 1 FROM OPENJSON(o.Terms) term
+                          WHERE term.value COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'))
+        GROUP BY o.Status
+        OPTION (RECOMPILE);
         """;
 
     public async Task<OpportunityList> ListAsync(OpportunityListQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
 
-        // Only fixed fragments are concatenated; every value is a parameter.
-        var parameters = new DynamicParameters();
-        var filters = new List<string>();
-        if (query.WorkModes.Count > 0)
+        var parameters = new
         {
-            filters.Add("o.WorkMode IN @WorkModes");
-            parameters.Add("WorkModes", query.WorkModes.Select(mode => mode.ToString()).ToList());
-        }
-
-        if (!string.IsNullOrWhiteSpace(query.Search))
-        {
-            filters.Add($"""
-                (o.Title {Matches} OR o.Company {Matches} OR o.Location {Matches}
-                 OR EXISTS (SELECT 1 FROM OPENJSON(o.Terms) term WHERE term.value {Matches}))
-                """);
-            parameters.Add("Search", "%" + EscapeLike(query.Search.Trim()) + "%");
-        }
-
-        if (query.Statuses.Count > 0)
-        {
-            parameters.Add("Statuses", query.Statuses.Select(status => status.ToString()).ToList());
-        }
-
-        List<string> listFilters = query.Statuses.Count > 0 ? [.. filters, "o.Status IN @Statuses"] : filters;
-
-        var sql = $"""
-            SELECT {Columns} FROM funnel.Opportunities o
-            {Where(listFilters)}
-            ORDER BY {OrderBy(query.Sort)};
-
-            SELECT o.Status, COUNT(*) AS Count FROM funnel.Opportunities o
-            {Where(filters)}
-            GROUP BY o.Status;
-            """;
+            AnyWorkMode = query.WorkModes.Count == 0,
+            WorkModes = query.WorkModes.Select(mode => mode.ToString()).ToList(),
+            Search = string.IsNullOrWhiteSpace(query.Search) ? null : "%" + EscapeLike(query.Search.Trim()) + "%",
+            AnyStatus = query.Statuses.Count == 0,
+            Statuses = query.Statuses.Select(status => status.ToString()).ToList(),
+            SortByFit = query.Sort == OpportunitySort.Fit,
+        };
 
         var connection = db.Database.GetDbConnection();
         await db.Database.OpenConnectionAsync(cancellationToken);
         try
         {
-            await using var results = await connection.QueryMultipleAsync(new CommandDefinition(sql, parameters, cancellationToken: cancellationToken));
+            await using var results = await connection.QueryMultipleAsync(new CommandDefinition(ListSql, parameters, cancellationToken: cancellationToken));
             var items = (await results.ReadAsync<OpportunityRow>()).Select(row => row.ToSummary()).ToList();
             var counts = (await results.ReadAsync<StatusCountRow>()).ToDictionary(c => Enum.Parse<OpportunityStatus>(c.Status), c => c.Count);
 
@@ -76,23 +82,12 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
         }
     }
 
-    // Case and accent insensitive, so "sao paulo" finds "São Paulo".
-    private const string Matches = @"COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'";
-
+    // Makes the search's %, _, [ and \ literal under the ESCAPE '\' of ListSql.
     private static string EscapeLike(string text) =>
         text.Replace(@"\", @"\\", StringComparison.Ordinal)
             .Replace("%", @"\%", StringComparison.Ordinal)
             .Replace("_", @"\_", StringComparison.Ordinal)
             .Replace("[", @"\[", StringComparison.Ordinal);
-
-    private static string OrderBy(OpportunitySort sort) => sort switch
-    {
-        OpportunitySort.Fit => "CASE WHEN o.FitScore IS NULL THEN 1 ELSE 0 END, o.FitScore DESC, o.CreatedAt DESC, o.Id",
-        _ => "o.CreatedAt DESC, o.Id",
-    };
-
-    private static string Where(List<string> filters) =>
-        filters.Count == 0 ? "" : "WHERE " + string.Join(" AND ", filters);
 
     private sealed record StatusCountRow(string Status, int Count);
 
