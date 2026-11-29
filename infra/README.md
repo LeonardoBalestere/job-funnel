@@ -56,6 +56,14 @@ cp terraform.tfvars.example terraform.tfvars
 
 Fill in the bucket and region in `backend.hcl`, and the region, availability zone, hosted zone and API host name in `terraform.tfvars`. Both files are ignored by git.
 
+An account on the AWS Free plan launches only Free Tier eligible instance types, and none of the default `instance_types` is one: the auto scaling group fails with "The specified instance type is not eligible for Free Tier". `aws freetier get-account-plan-state` shows the plan. On the Free plan, set the one eligible x86 type with 8 GB in `terraform.tfvars`:
+
+```hcl
+instance_types = ["m7i-flex.large"]
+```
+
+AWS closes a Free plan account when its credits run out or the plan expires, unless the owner upgrades it to a paid plan first, so the environment lasts only until then without the upgrade.
+
 The account can have only one OIDC provider for `token.actions.githubusercontent.com`. If it already has one, import it before applying:
 
 ```sh
