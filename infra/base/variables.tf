@@ -93,3 +93,18 @@ variable "github_repository" {
   type        = string
   default     = "LeonardoBalestere/job-funnel"
 }
+
+# The repository has immutable OIDC subjects on (GitHub's oidc/customization/sub setting), so the
+# token names the owner and the repository with their numeric IDs as well. A repository deleted and
+# re-created under the same name gets a new ID and cannot assume the role.
+variable "github_repository_ids" {
+  description = "The numeric IDs of the owner and of the repository in github_repository, as GitHub writes them in the token's subject."
+  type = object({
+    owner      = number
+    repository = number
+  })
+  default = {
+    owner      = 60142335
+    repository = 1460321707
+  }
+}

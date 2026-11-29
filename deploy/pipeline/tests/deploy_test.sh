@@ -23,7 +23,7 @@ case "\$1 \$2" in
     for arg in "\$@"; do case "\$arg" in file://*) cp "\${arg#file://}" "$root/parameters.json" ;; esac; done
     # Runs the command as the node would, and keeps its result for get-command-invocation.
     jq -r '.commands[0]' "$root/parameters.json" >"$root/command.sh"
-    if PATH="$root/node-bin:/usr/bin:/bin" bash "$root/command.sh" >"$root/node-output" 2>&1; then
+    if PATH="$root/node-bin:/usr/bin:/bin" sh "$root/command.sh" >"$root/node-output" 2>&1; then
       echo Success >"$root/status"
     else
       echo Failed >"$root/status"
