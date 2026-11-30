@@ -88,3 +88,21 @@ mock_resource "aws_internet_gateway" {
     id = "igw-0123456789abcdef0"
   }
 }
+
+mock_resource "aws_cognito_user_pool" {
+  defaults = {
+    id = "us-east-1_EXAMPLE"
+  }
+}
+
+mock_resource "aws_cognito_user_pool_client" {
+  defaults = {
+    id = "1example23456789client"
+  }
+}
+
+mock_resource "aws_cognito_user" {
+  defaults = {
+    sub = "0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0"
+  }
+}

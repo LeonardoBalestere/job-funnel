@@ -27,3 +27,14 @@ output "deploy_role_arn" {
   description = "Role the pipeline assumes through GitHub OIDC."
   value       = aws_iam_role.deploy.arn
 }
+
+output "sign_in" {
+  description = "What the web app in the personal site needs to sign the owner in with the authorization code flow and PKCE."
+  value = {
+    issuer       = local.cognito_issuer
+    client_id    = aws_cognito_user_pool_client.web.id
+    hosted_ui    = "https://${aws_cognito_user_pool_domain.owner.domain}.auth.${var.region}.amazoncognito.com"
+    callback_url = one(aws_cognito_user_pool_client.web.callback_urls)
+    sign_out_url = one(aws_cognito_user_pool_client.web.logout_urls)
+  }
+}

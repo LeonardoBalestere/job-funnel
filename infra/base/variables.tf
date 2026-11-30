@@ -108,3 +108,40 @@ variable "github_repository_ids" {
     repository = 1460321707
   }
 }
+
+variable "personal_site_origin" {
+  description = "Origin of the personal site the web app lives in (ADR 0011), such as https://example.com: the one origin the API accepts from a browser, and where sign-in returns to."
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.personal_site_origin))
+    error_message = "The personal site's origin is https://<host>, without a path or a trailing slash."
+  }
+}
+
+variable "sign_in_callback_path" {
+  description = "Path of the personal site's route the user pool returns to with the authorization code."
+  type        = string
+  default     = "/funnel/signed-in"
+
+  validation {
+    condition     = startswith(var.sign_in_callback_path, "/")
+    error_message = "The path starts with a slash."
+  }
+}
+
+variable "sign_out_path" {
+  description = "Path of the personal site's route the user pool returns to after signing out."
+  type        = string
+  default     = "/funnel"
+
+  validation {
+    condition     = startswith(var.sign_out_path, "/")
+    error_message = "The path starts with a slash."
+  }
+}
+
+variable "owner_email" {
+  description = "The owner's e-mail address: the user pool's one user, who receives a temporary password at creation."
+  type        = string
+}

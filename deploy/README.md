@@ -59,6 +59,8 @@ The data stores follow the same rule under their own path: SQL Server's paramete
 
 The node reads them with its own role at every deployment, which may read only `/job-funnel/*` ([`infra/base/node.tf`](../infra/base/node.tf)), and writes them to the `funnel-api-parameters` Secret. The values never pass through the pipeline, the command or its output. A changed secret restarts the pods at the next deployment; a parameter removed from the store is removed from the Secret. Use the account's default `aws/ssm` key for `SecureString` parameters: its key policy already allows decryption through Parameter Store.
 
+Not every parameter is a secret, or set by hand: `infra/base` writes Funnel's sign-in configuration as plain `String` parameters under `/job-funnel/funnel-api/` (`Authentication__Authority`, `Authentication__ClientId`, `Tenancy__OwnerSubject`, `Cors__AllowedOrigin`). Without them Funnel still serves the demonstration tenant, but refuses every token and every browser origin.
+
 A parameter whose last name part is not a valid environment variable name (letters, digits and underscores, not starting with a digit) fails the deployment before anything changes.
 
 ## Owner setup

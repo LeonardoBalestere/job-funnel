@@ -3,6 +3,8 @@ region            = "us-east-1"
 availability_zone = "us-east-1a"
 hosted_zone_name  = "example.com"
 api_hostname      = "api.example.com"
+personal_site_origin = "https://example.com"
+owner_email          = "owner@example.com"
 
 # Optional. A minor channel, such as "v1.34", keeps a replacement instance from jumping minor
 # versions over the existing cluster data.
