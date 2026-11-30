@@ -2,10 +2,13 @@ using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Domain.Opportunities;
 using JobFunnel.Funnel.Domain.Tenancy;
 using JobFunnel.Funnel.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Testcontainers.MsSql;
 
 [assembly: AssemblyFixture(typeof(JobFunnel.Funnel.ServiceTests.FunnelService))]
@@ -26,6 +29,11 @@ public sealed class FunnelService : IAsyncLifetime
         .WithEnvironment("MSSQL_PID", "Express")
         .Build();
 
+    /// <summary>
+    /// The origin of the personal site the web app lives in (ADR 0011).
+    /// </summary>
+    public const string PersonalSite = "https://site.example";
+
     private WebApplicationFactory<Program>? _factory;
 
     public WebApplicationFactory<Program> Factory => _factory ?? throw new InvalidOperationException("The service has not started.");
@@ -39,7 +47,25 @@ public sealed class FunnelService : IAsyncLifetime
 
 #pragma warning disable CA2000 // Disposed in DisposeAsync.
         _factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:Funnel", ConnectionString));
+            .WithWebHostBuilder(builder => builder
+                .UseSetting("ConnectionStrings:Funnel", ConnectionString)
+                .UseSetting("Authentication:Authority", IdentityProvider.Issuer)
+                .UseSetting("Authentication:ClientId", IdentityProvider.ClientId)
+                .UseSetting("Tenancy:OwnerSubject", IdentityProvider.OwnerSubject.ToString())
+                .UseSetting("Cors:AllowedOrigin", PersonalSite)
+                // High enough that the tests sharing this instance never reach it.
+                .UseSetting("RateLimiting:Demonstration:PermitLimit", "100000")
+                .ConfigureTestServices(services => services.PostConfigure<JwtBearerOptions>(
+                    JwtBearerDefaults.AuthenticationScheme,
+                    // The pool's published keys are replaced by the test identity provider's, so
+                    // nothing is fetched; every other validation stays as configured.
+                    options =>
+                    {
+                        var configuration = new OpenIdConnectConfiguration { Issuer = IdentityProvider.Issuer };
+                        configuration.SigningKeys.Add(IdentityProvider.SigningKey);
+                        options.Configuration = configuration;
+                        options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+                    })));
 #pragma warning restore CA2000
 
         await using var scope = Factory.Services.CreateAsyncScope();

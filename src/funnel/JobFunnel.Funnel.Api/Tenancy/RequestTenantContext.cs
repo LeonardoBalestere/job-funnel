@@ -4,10 +4,12 @@ using JobFunnel.Funnel.Domain.Tenancy;
 namespace JobFunnel.Funnel.Api.Tenancy;
 
 /// <summary>
-/// The tenant a request acts for. Every request is anonymous until sign-in exists, and an
-/// anonymous request resolves to the demonstration tenant (ADR 0008).
+/// The tenant the current request acts for, as <see cref="TenantResolution"/> resolved it. A
+/// request that reached data access without being resolved is a defect, not an anonymous visitor.
 /// </summary>
-internal sealed class RequestTenantContext : ITenantContext
+internal sealed class RequestTenantContext(IHttpContextAccessor accessor) : ITenantContext
 {
-    public TenantId TenantId => TenantId.Demonstration;
+    public TenantId TenantId =>
+        accessor.HttpContext?.Features.Get<TenantFeature>()?.TenantId
+        ?? throw new InvalidOperationException("The request was not resolved to a tenant.");
 }

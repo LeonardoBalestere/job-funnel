@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using JobFunnel.Funnel.Api.Health;
+using JobFunnel.Funnel.Api.Identity;
 using JobFunnel.Funnel.Api.OpenApi;
 using JobFunnel.Funnel.Api.Opportunities;
 using JobFunnel.Funnel.Api.Tenancy;
@@ -20,7 +21,11 @@ builder.Services.AddSerilog(
         .WriteTo.Console(new RenderedCompactJsonFormatter()),
     preserveStaticLogger: true);
 
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantContext, RequestTenantContext>();
+builder.Services.AddOwnerSignIn(builder.Configuration);
+builder.Services.AddPersonalSiteCors(builder.Configuration);
+builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
 builder.Services.AddFunnelHealthChecks();
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -43,7 +48,14 @@ if (args is ["migrate", ..])
     return;
 }
 
+app.UseForwardedHeaders();
 app.UseSerilogRequestLogging(options => options.Logger = app.Services.GetRequiredService<Serilog.ILogger>());
+app.UseCors();
+// Only the API acts for a tenant; the health checks and the OpenAPI document do not.
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/v1"),
+    api => api.UseMiddleware<TenantResolution>());
+app.UseRateLimiter();
 
 app.MapFunnelHealthChecks();
 app.MapOpenApi();

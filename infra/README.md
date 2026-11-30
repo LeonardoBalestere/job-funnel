@@ -16,6 +16,7 @@ The identity provider (Cognito, [ADR 0009](../docs/adr/0009-amazon-cognito-as-id
 - **Persistence.** An encrypted gp3 data volume and an elastic IP, both protected from `terraform destroy`. The start script ([`templates/node-start.sh.tftpl`](./base/templates/node-start.sh.tftpl)) of every new instance associates the address, waits for the volume to be released by the previous instance, attaches and mounts it at `/data`, and installs k3s with `--data-dir /data/k3s`. `/etc/rancher` is also kept on the volume, and the node always registers under the same name, so a replacement instance takes over the existing cluster rather than joining it as a new node. The script also installs the Kubernetes ECR credential provider, checked against a pinned SHA-256, so the kubelet pulls service images with the node's role and no stored registry password. The node's role may also read the parameters under `/job-funnel/`, which deployments copy into the services' Secrets ([`deploy/README.md`](../deploy/README.md#secrets)).
 - **Registry.** One ECR repository per service image (`job-funnel/<image>`), immutable tags, scan on push, and a lifecycle policy that expires untagged images after a day and keeps the 20 most recent.
 - **DNS.** An `A` record for the API host in the owner's existing hosted zone, pointing at the elastic IP.
+- **Identity.** A Cognito user pool whose one user is the owner (`owner_email`), created by Terraform; nobody can sign up, and the owner receives a temporary password by e-mail. A public app client for the web app in the personal site: the authorization code flow only, no secret, so the app must send a PKCE challenge, with the callback and sign-out URLs on `personal_site_origin`. The hosted sign-in domain is `<name>-<account id>.auth.<region>.amazoncognito.com`; the `sign_in` output has everything the web app needs. Terraform also writes Funnel's sign-in configuration under `/job-funnel/funnel-api/`: the pool's issuer, the app client, the owner's subject, whose id is also the owner's tenant id, and the allowed origin ([`identity.tf`](./base/identity.tf)). The user is protected from `terraform destroy`: a new user would have a new subject, and so a new, empty tenant.
 - **Deploy role.** A GitHub OIDC identity provider and a role whose trust requires, by exact match, the audience `sts.amazonaws.com` and the subject `repo:LeonardoBalestere@60142335/job-funnel@1460321707:ref:refs/heads/main`. The repository uses GitHub's immutable OIDC subjects, which carry the owner's and the repository's numeric IDs (`github_repository_ids`). The role can push to the service repositories find the instance tagged `JobFunnelRole=node`, send it `AWS-RunShellScript`, and read that command's result. Nothing else.
 
 A change to the launch template, such as the start script or the k3s channel, replaces the instance through an instance refresh. With one node this means a few minutes of downtime, the same as a spot interruption.
@@ -54,7 +55,7 @@ cp backend.hcl.example backend.hcl
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Fill in the bucket and region in `backend.hcl`, and the region, availability zone, hosted zone and API host name in `terraform.tfvars`. Both files are ignored by git.
+Fill in the bucket and region in `backend.hcl`, and the region, availability zone, hosted zone, API host name, personal site's origin and owner's e-mail in `terraform.tfvars`. The sign-in callback and sign-out routes default to `/funnel/signed-in` and `/funnel` on the personal site; set `sign_in_callback_path` and `sign_out_path` if its routes differ. Both files are ignored by git.
 
 An account on the AWS Free plan launches only Free Tier eligible instance types, and none of the default `instance_types` is one: the auto scaling group fails with "The specified instance type is not eligible for Free Tier". `aws freetier get-account-plan-state` shows the plan. On the Free plan, set the one eligible x86 type with 8 GB in `terraform.tfvars`:
 
@@ -110,3 +111,25 @@ terraform output public_ip
 ```
 
 To check recovery, terminate the instance from the EC2 console: the auto scaling group starts a replacement, which re-attaches the volume and the address, and `kubectl get nodes` shows the same node `Ready` again.
+
+### 5. Sign in as the owner
+
+Cognito e-mails the owner a temporary password when the user is created. The web app signs in through the hosted pages with the authorization code flow and PKCE, using the values in `terraform output sign_in`; on first sign-in Cognito asks for a new password. To check a token without the web app, open in a browser (the PKCE challenge below is RFC 7636's example, for this check only):
+
+```text
+<hosted_ui>/oauth2/authorize?response_type=code&client_id=<client_id>&redirect_uri=<callback_url>&scope=openid+email&code_challenge_method=S256&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGKSsW_ST4
+```
+
+Sign in, take the `code` from the address the browser is sent to, and exchange it:
+
+```bash
+curl -s -X POST '<hosted_ui>/oauth2/token' -d grant_type=authorization_code -d client_id='<client_id>' -d redirect_uri='<callback_url>' -d code='<code>' -d code_verifier=dBjftJeZ4CVP-mJ0kF5K1ETCoqKdGy2-oAX2_rtozo4
+```
+
+Then call Funnel with the `access_token` from the answer; it lists the owner's opportunities, not the demonstration's:
+
+```bash
+curl -s -H 'Authorization: Bearer <access_token>' https://<api host>/v1/opportunities
+```
+
+Funnel reads its sign-in configuration at start, so deploy it once after the first apply.
