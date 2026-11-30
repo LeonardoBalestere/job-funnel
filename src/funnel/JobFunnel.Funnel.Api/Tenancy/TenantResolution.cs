@@ -58,8 +58,3 @@ internal sealed class TenantResolution(RequestDelegate next, IConfiguration conf
     private static Task RefuseAsync(HttpContext context, int status, string detail) =>
         Results.Problem(statusCode: status, detail: detail).ExecuteAsync(context);
 }
-
-/// <summary>
-/// The tenant a request was resolved to.
-/// </summary>
-internal sealed record TenantFeature(TenantId TenantId);
