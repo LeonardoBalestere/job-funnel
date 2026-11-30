@@ -10,6 +10,16 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    # These ship with each .NET major and must match the target framework, which stays on .NET 10.
+    ignore:
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -29,9 +39,15 @@ updates:
       terraform:
         patterns: ["*"]
 
-  # The Funnel API's base images. Their tags float within .NET 10, so this proposes new majors.
+  # The Funnel API's base images. Their tags already float within .NET 10, so the only updates
+  # left are new majors, which are ignored: the repository stays on .NET 10 (LTS), and moving to
+  # another major means changing global.json, the target framework, the Microsoft packages and
+  # both images together, by hand.
   - package-ecosystem: docker
     directory: /src/funnel/JobFunnel.Funnel.Api
     schedule:
       interval: weekly
       day: monday
+    ignore:
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
