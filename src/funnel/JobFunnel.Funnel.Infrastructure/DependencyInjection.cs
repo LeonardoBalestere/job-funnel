@@ -29,6 +29,7 @@ public static class DependencyInjection
             provider.GetRequiredService<ITenantContext>()));
 
         services.AddScoped<IOpportunityQueries, OpportunityQueries>();
+        services.AddScoped<IOpportunityRepository, OpportunityRepository>();
         services.AddTransient<FunnelDatabase>();
         services.AddSingleton(TimeProvider.System);
         return services;

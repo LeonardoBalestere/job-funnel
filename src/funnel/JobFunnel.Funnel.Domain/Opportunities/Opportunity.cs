@@ -8,6 +8,8 @@ namespace JobFunnel.Funnel.Domain.Opportunities;
 /// </summary>
 public sealed class Opportunity
 {
+    public const int MaxPostingIdLength = 64;
+
     private readonly List<Transition> _transitions = [];
 
     private Opportunity(TenantId tenantId, string postingId, PostingSnapshot snapshot, DateTimeOffset at)
@@ -124,10 +126,26 @@ public sealed class Opportunity
         DiscardReason = reason;
     }
 
+    /// <summary>
+    /// Replaces the owner's notes with <paramref name="notes"/>; an empty text clears them. Editing
+    /// notes is not a Transition, so it does not restart the Follow-up Period (Funnel rule 6).
+    /// </summary>
+    public void ReplaceNotes(string notes, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(notes);
+        Notes = notes;
+        Changed(at);
+    }
+
     private void Record(Transition transition)
     {
         _transitions.Add(transition);
-        UpdatedAt = transition.OccurredAt;
+        Changed(transition.OccurredAt);
+    }
+
+    private void Changed(DateTimeOffset at)
+    {
+        UpdatedAt = at;
         Version++;
     }
 }

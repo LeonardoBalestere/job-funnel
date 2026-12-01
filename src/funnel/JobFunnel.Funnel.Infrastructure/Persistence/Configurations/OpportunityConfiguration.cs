@@ -9,6 +9,11 @@ internal sealed class OpportunityConfiguration : IEntityTypeConfiguration<Opport
 {
     public const string TenantIdColumn = "TenantId";
 
+    /// <summary>
+    /// The unique index that gives a tenant one Opportunity per Job Posting.
+    /// </summary>
+    public const string PostingIndexName = "IX_Opportunities_TenantId_PostingId";
+
     public void Configure(EntityTypeBuilder<Opportunity> builder)
     {
         builder.ToTable("Opportunities");
@@ -23,8 +28,8 @@ internal sealed class OpportunityConfiguration : IEntityTypeConfiguration<Opport
         // belong to an opportunity of its own tenant.
         builder.HasAlternateKey(o => new { o.TenantId, o.Id });
 
-        builder.Property(o => o.PostingId).HasMaxLength(64);
-        builder.HasIndex(o => new { o.TenantId, o.PostingId }).IsUnique();
+        builder.Property(o => o.PostingId).HasMaxLength(Opportunity.MaxPostingIdLength);
+        builder.HasIndex(o => new { o.TenantId, o.PostingId }).IsUnique().HasDatabaseName(PostingIndexName);
 
         builder.Property(o => o.Status).HasConversion<string>().HasMaxLength(16);
         builder.Property(o => o.DiscardReason).HasConversion<string>().HasMaxLength(32);
@@ -33,18 +38,18 @@ internal sealed class OpportunityConfiguration : IEntityTypeConfiguration<Opport
 
         builder.ComplexProperty(o => o.Snapshot, snapshot =>
         {
-            snapshot.Property(s => s.Title).HasColumnName("Title").HasMaxLength(300);
-            snapshot.Property(s => s.Company).HasColumnName("Company").HasMaxLength(200);
-            snapshot.Property(s => s.Url).HasColumnName("Url").HasMaxLength(2048);
-            snapshot.Property(s => s.Location).HasColumnName("Location").HasMaxLength(200);
+            snapshot.Property(s => s.Title).HasColumnName("Title").HasMaxLength(PostingSnapshot.MaxTitleLength);
+            snapshot.Property(s => s.Company).HasColumnName("Company").HasMaxLength(PostingSnapshot.MaxCompanyLength);
+            snapshot.Property(s => s.Url).HasColumnName("Url").HasMaxLength(PostingSnapshot.MaxUrlLength);
+            snapshot.Property(s => s.Location).HasColumnName("Location").HasMaxLength(PostingSnapshot.MaxLocationLength);
             snapshot.Property(s => s.WorkMode).HasColumnName("WorkMode").HasConversion<string>().HasMaxLength(16);
-            snapshot.Property(s => s.Level).HasColumnName("Level").HasMaxLength(100);
+            snapshot.Property(s => s.Level).HasColumnName("Level").HasMaxLength(PostingSnapshot.MaxLevelLength);
             snapshot.Property(s => s.International).HasColumnName("International");
-            snapshot.Property(s => s.SalaryText).HasColumnName("SalaryText").HasMaxLength(200);
-            snapshot.Property(s => s.Channel).HasColumnName("Channel").HasMaxLength(100);
+            snapshot.Property(s => s.SalaryText).HasColumnName("SalaryText").HasMaxLength(PostingSnapshot.MaxSalaryTextLength);
+            snapshot.Property(s => s.Channel).HasColumnName("Channel").HasMaxLength(PostingSnapshot.MaxChannelLength);
             snapshot.Property(s => s.Origin).HasColumnName("Origin").HasConversion<string>().HasMaxLength(16);
             snapshot.Property(s => s.FitScore).HasColumnName("FitScore");
-            snapshot.Property(s => s.FitReason).HasColumnName("FitReason").HasMaxLength(2000);
+            snapshot.Property(s => s.FitReason).HasColumnName("FitReason").HasMaxLength(PostingSnapshot.MaxFitReasonLength);
             snapshot.Property(s => s.PublishedAt).HasColumnName("PublishedAt");
             snapshot.Property(s => s.PostingVersion).HasColumnName("PostingVersion");
             // A JSON array of canonical term names, searched with OPENJSON.

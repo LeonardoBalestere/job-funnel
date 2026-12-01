@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using Dapper;
 using JobFunnel.Funnel.Application.Opportunities;
@@ -65,9 +66,7 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
             SortByFit = query.Sort == OpportunitySort.Fit,
         };
 
-        var connection = db.Database.GetDbConnection();
-        await db.Database.OpenConnectionAsync(cancellationToken);
-        try
+        return await OnTenantConnectionAsync(async connection =>
         {
             await using var results = await connection.QueryMultipleAsync(new CommandDefinition(ListSql, parameters, cancellationToken: cancellationToken));
             var items = (await results.ReadAsync<OpportunityRow>()).Select(row => row.ToSummary()).ToList();
@@ -75,6 +74,26 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
 
             var countsByStatus = Enum.GetValues<OpportunityStatus>().ToDictionary(status => status, status => counts.GetValueOrDefault(status));
             return new OpportunityList(items, countsByStatus);
+        }, cancellationToken);
+    }
+
+    public Task<OpportunityNotes?> GetNotesAsync(Guid opportunityId, CancellationToken cancellationToken) =>
+        OnTenantConnectionAsync(async connection =>
+        {
+            var notes = await connection.QuerySingleOrDefaultAsync<string?>(new CommandDefinition(
+                "SELECT o.Notes FROM funnel.Opportunities o WHERE o.Id = @Id;",
+                new { Id = opportunityId },
+                cancellationToken: cancellationToken));
+            return notes is null ? null : new OpportunityNotes(notes);
+        }, cancellationToken);
+
+    // Runs a query on the context's connection, which opening binds to the current tenant.
+    private async Task<T> OnTenantConnectionAsync<T>(Func<DbConnection, Task<T>> query, CancellationToken cancellationToken)
+    {
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            return await query(db.Database.GetDbConnection());
         }
         finally
         {

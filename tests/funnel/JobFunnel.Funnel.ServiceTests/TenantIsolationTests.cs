@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.SqlClient;
@@ -38,6 +39,53 @@ public class TenantIsolationTests(FunnelService service)
         list!["items"]!.AsArray().Select(item => (string?)item!["postingId"]).ShouldBe([own.PostingId]);
         ((int?)list["countsByStatus"]!["new"]).ShouldBe(1);
         list["countsByStatus"]!.AsObject().Where(c => c.Key != "new").ShouldAllBe(c => c.Value!.GetValue<int>() == 0);
+    }
+
+    [Fact]
+    public async Task A_posting_another_tenant_registered_still_enters_this_tenants_funnel()
+    {
+        var postingId = Opportunities.NewPostingId();
+        using var other = service.SignedInAs(Opportunities.NewTenant());
+        using var registeredByOther = await other.PostAsJsonAsync(Postings.Register, Postings.Manual(postingId), Cancellation);
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+
+        using var response = await client.PostAsJsonAsync(Postings.Register, Postings.Manual(postingId), Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var list = await client.GetFromJsonAsync<JsonObject>("/v1/opportunities", Cancellation);
+        list!["items"]!.AsArray().Select(item => (string?)item!["postingId"]).ShouldBe([postingId]);
+        (await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["id"]!.GetValue<string>()
+            .ShouldNotBe((await registeredByOther.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task An_anonymous_visitor_never_reads_another_tenants_notes()
+    {
+        using var owner = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await OpportunityNotesTests.RegisterAsync(owner);
+        using var written = await OpportunityNotesTests.ReplaceAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        using var anonymous = service.Factory.CreateClient();
+
+        using var response = await anonymous.GetAsync(Postings.NotesOf(opportunity), Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await response.Content.ReadAsStringAsync(Cancellation)).ShouldNotContain("EUR 80k");
+    }
+
+    [Fact]
+    public async Task A_tenant_can_neither_read_nor_replace_another_tenants_notes()
+    {
+        using var owner = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await OpportunityNotesTests.RegisterAsync(owner);
+        using var written = await OpportunityNotesTests.ReplaceAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        using var other = service.SignedInAs(Opportunities.NewTenant());
+
+        using var read = await other.GetAsync(Postings.NotesOf(opportunity), Cancellation);
+        using var replace = await OpportunityNotesTests.ReplaceAsync(other, opportunity, "Overwritten by another tenant");
+
+        read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        replace.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await OpportunityNotesTests.ReadAsync(owner, opportunity)).ShouldBe("Private: salary agreed at EUR 80k.");
     }
 
     [Fact]

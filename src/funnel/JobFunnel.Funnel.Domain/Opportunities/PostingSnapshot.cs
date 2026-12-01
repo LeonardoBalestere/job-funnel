@@ -5,6 +5,15 @@ namespace JobFunnel.Funnel.Domain.Opportunities;
 /// </summary>
 public sealed record PostingSnapshot
 {
+    public const int MaxTitleLength = 300;
+    public const int MaxCompanyLength = 200;
+    public const int MaxUrlLength = 2048;
+    public const int MaxLocationLength = 200;
+    public const int MaxLevelLength = 100;
+    public const int MaxSalaryTextLength = 200;
+    public const int MaxChannelLength = 100;
+    public const int MaxFitReasonLength = 2000;
+
     public required string Title { get; init; }
 
     public required string Company { get; init; }
