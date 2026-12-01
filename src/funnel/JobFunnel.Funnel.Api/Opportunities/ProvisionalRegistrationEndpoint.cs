@@ -13,9 +13,8 @@ namespace JobFunnel.Funnel.Api.Opportunities;
 /// (ADR 0002).
 /// </summary>
 /// <remarks>
-/// Removing an operation from <c>/v1</c> breaks ADR 0011's promise that the API stays backward
-/// compatible within a version. The roadmap accepts this one exception for phase 1, and the
-/// operation is marked provisional in the contract so the web app does not depend on it lasting.
+/// ADR 0011 keeps <c>/v1</c> backward compatible except for operations marked provisional in the
+/// contract, which may be removed within a version; this is one, so phase 2 can remove it.
 /// </remarks>
 internal static class ProvisionalRegistrationEndpoint
 {
