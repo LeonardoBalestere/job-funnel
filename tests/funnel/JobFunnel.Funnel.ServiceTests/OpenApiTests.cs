@@ -17,4 +17,17 @@ public class OpenApiTests(FunnelService service)
         var fitScore = document["components"]!["schemas"]!["OpportunitySummary"]!["properties"]!["fitScore"]!;
         fitScore["type"]!.AsArray().Select(t => (string?)t).ShouldBe(["null", "integer"], ignoreOrder: true);
     }
+
+    [Fact]
+    public async Task The_contract_marks_the_posting_registration_as_provisional()
+    {
+        using var client = service.Factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonObject>("/openapi/v1.json", TestContext.Current.CancellationToken);
+
+        var register = document!["paths"]!["/v1/opportunities"]!["post"]!;
+        ((bool?)register["x-provisional"]).ShouldBe(true);
+        ((string?)register["summary"]).ShouldStartWith("Provisional:");
+        register["requestBody"]!["content"]!["application/json"].ShouldNotBeNull();
+    }
 }

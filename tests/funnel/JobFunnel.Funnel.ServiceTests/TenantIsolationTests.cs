@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.SqlClient;
@@ -38,6 +39,53 @@ public class TenantIsolationTests(FunnelService service)
         list!["items"]!.AsArray().Select(item => (string?)item!["postingId"]).ShouldBe([own.PostingId]);
         ((int?)list["countsByStatus"]!["new"]).ShouldBe(1);
         list["countsByStatus"]!.AsObject().Where(c => c.Key != "new").ShouldAllBe(c => c.Value!.GetValue<int>() == 0);
+    }
+
+    [Fact]
+    public async Task A_posting_another_tenant_registered_still_enters_this_tenants_funnel()
+    {
+        var postingId = Opportunities.NewPostingId();
+        using var other = service.SignedInAs(Opportunities.NewTenant());
+        var othersOpportunity = await FunnelApi.RegisterAsync(other, Postings.Manual(postingId));
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+
+        // RegisterAsync asserts the posting was created, not found already registered.
+        var opportunity = await FunnelApi.RegisterAsync(client, Postings.Manual(postingId));
+
+        opportunity.ShouldNotBe(othersOpportunity);
+        (await FunnelApi.ListAsync(client)).Select(item => (string?)item!["postingId"]).ShouldBe([postingId]);
+    }
+
+    [Fact]
+    public async Task An_anonymous_visitor_never_reads_another_tenants_notes()
+    {
+        using var owner = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await FunnelApi.RegisterAsync(owner);
+        using var written = await FunnelApi.ReplaceNotesAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        written.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var anonymous = service.Factory.CreateClient();
+
+        using var response = await anonymous.GetAsync(FunnelApi.NotesOf(opportunity), Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await response.Content.ReadAsStringAsync(Cancellation)).ShouldNotContain("EUR 80k");
+    }
+
+    [Fact]
+    public async Task A_tenant_can_neither_read_nor_replace_another_tenants_notes()
+    {
+        using var owner = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await FunnelApi.RegisterAsync(owner);
+        using var written = await FunnelApi.ReplaceNotesAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        written.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var other = service.SignedInAs(Opportunities.NewTenant());
+
+        using var read = await other.GetAsync(FunnelApi.NotesOf(opportunity), Cancellation);
+        using var replace = await FunnelApi.ReplaceNotesAsync(other, opportunity, "Overwritten by another tenant");
+
+        read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        replace.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await FunnelApi.ReadNotesAsync(owner, opportunity)).ShouldBe("Private: salary agreed at EUR 80k.");
     }
 
     [Fact]

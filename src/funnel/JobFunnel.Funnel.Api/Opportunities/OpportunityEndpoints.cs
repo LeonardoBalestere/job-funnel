@@ -19,10 +19,23 @@ internal static class OpportunityEndpoints
                 "given work modes, and contains the search text in its title, company, location or one of its " +
                 "terms. The counts per status apply every filter except the status filter.");
 
+        opportunities.MapGet("/{id:guid}/notes", GetNotesAsync)
+            .WithName("GetOpportunityNotes")
+            .WithSummary("Reads an opportunity's notes");
+
+        opportunities.MapPut("/{id:guid}/notes", ReplaceNotesAsync)
+            .WithName("ReplaceOpportunityNotes")
+            .WithSummary("Replaces an opportunity's notes")
+            .WithDescription(
+                "The notes are replaced as a whole; an empty text clears them. Editing notes does not change the " +
+                "status: it records no transition and does not restart the follow-up period.");
+
         return v1;
     }
 
     public const int MaxSearchLength = 200;
+
+    public const int MaxNotesLength = 20_000;
 
     private static async Task<Results<Ok<OpportunityListResponse>, ValidationProblem>> ListAsync(
         IOpportunityQueries queries,
@@ -69,4 +82,34 @@ internal static class OpportunityEndpoints
         var list = await queries.ListAsync(query, cancellationToken);
         return TypedResults.Ok(OpportunityListResponse.From(list));
     }
+
+    private static async Task<Results<Ok<OpportunityNotes>, NotFound>> GetNotesAsync(
+        Guid id,
+        IOpportunityQueries queries,
+        CancellationToken cancellationToken) =>
+        await queries.GetNotesAsync(id, cancellationToken) is { } notes
+            ? TypedResults.Ok(notes)
+            : TypedResults.NotFound();
+
+    private static async Task<Results<NoContent, NotFound, ValidationProblem>> ReplaceNotesAsync(
+        Guid id,
+        ReplaceNotesRequest request,
+        ReplaceNotesHandler handler,
+        CancellationToken cancellationToken)
+    {
+        if (request.Notes is not { Length: <= MaxNotesLength } notes)
+        {
+            var problem = request.Notes is null ? "Required; an empty text clears the notes." : $"At most {MaxNotesLength} characters.";
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["notes"] = [problem] });
+        }
+
+        return await handler.HandleAsync(new ReplaceNotes(id, notes), cancellationToken)
+            ? TypedResults.NoContent()
+            : TypedResults.NotFound();
+    }
 }
+
+/// <summary>
+/// The text that replaces an opportunity's notes.
+/// </summary>
+internal sealed record ReplaceNotesRequest(string? Notes);

@@ -4,6 +4,7 @@ using JobFunnel.Funnel.Api.Identity;
 using JobFunnel.Funnel.Api.OpenApi;
 using JobFunnel.Funnel.Api.Opportunities;
 using JobFunnel.Funnel.Api.Tenancy;
+using JobFunnel.Funnel.Application.Opportunities;
 using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Infrastructure;
 using JobFunnel.Funnel.Infrastructure.Persistence;
@@ -27,6 +28,8 @@ builder.Services.AddOwnerSignIn(builder.Configuration);
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
+builder.Services.AddScoped<RegisterPostingHandler>();
+builder.Services.AddScoped<ReplaceNotesHandler>();
 builder.Services.AddFunnelHealthChecks();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -59,6 +62,8 @@ app.UseRateLimiter();
 
 app.MapFunnelHealthChecks();
 app.MapOpenApi();
-app.MapGroup("/v1").MapOpportunityEndpoints();
+var v1 = app.MapGroup("/v1");
+v1.MapOpportunityEndpoints();
+v1.MapProvisionalRegistrationEndpoint();
 
 await app.RunAsync();

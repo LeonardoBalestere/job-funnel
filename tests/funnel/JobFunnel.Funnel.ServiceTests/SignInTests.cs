@@ -107,11 +107,11 @@ public class SignInTests(FunnelService service)
     public async Task The_owner_is_not_held_to_the_demonstrations_read_only_rule()
     {
         using var client = ClientWith(IdentityProvider.AccessToken());
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/opportunities");
+        var posting = Postings.Manual();
 
-        var response = await client.SendAsync(request, Cancellation);
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
 
-        // No write endpoint exists yet: the request gets past tenancy and finds no route.
-        response.StatusCode.ShouldBe(HttpStatusCode.MethodNotAllowed);
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await PostingIdsAsync(client)).ShouldContain((string?)posting["postingId"]);
     }
 }

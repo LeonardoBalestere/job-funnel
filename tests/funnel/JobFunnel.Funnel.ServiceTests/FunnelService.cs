@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Domain.Opportunities;
 using JobFunnel.Funnel.Domain.Tenancy;
@@ -78,6 +79,21 @@ public sealed class FunnelService : IAsyncLifetime
     public WebApplicationFactory<Program> ForTenant(TenantId tenant) =>
         Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddScoped<ITenantContext>(_ => new FixedTenantContext(tenant))));
+
+    /// <summary>
+    /// A client signed in as the owner, with <paramref name="tenant"/> as the owner's tenant, so a
+    /// test can write through the API without sharing the owner's data with other tests.
+    /// </summary>
+    public HttpClient SignedInAs(TenantId tenant)
+    {
+#pragma warning disable CA2000 // A derived factory is disposed with the one it derives from.
+        var client = Factory
+            .WithWebHostBuilder(builder => builder.UseSetting("Tenancy:OwnerSubject", tenant.ToString()))
+            .CreateClient();
+#pragma warning restore CA2000
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IdentityProvider.AccessToken(subject: tenant.Value));
+        return client;
+    }
 
     /// <summary>
     /// Stores opportunities for a tenant, as the commands that create them will.

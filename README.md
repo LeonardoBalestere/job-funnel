@@ -42,7 +42,7 @@ dotnet run --project src/funnel/JobFunnel.Funnel.Api -- migrate
 dotnet run --project src/funnel/JobFunnel.Funnel.Api
 ```
 
-Funnel answers `/health/live` and `/health/ready` for the Kubernetes probes, and `/health` with the result of every check; readiness includes SQL Server. `GET /v1/opportunities` lists the demonstration tenant's opportunities, and `/openapi/v1.json` is the API's contract. A schema change is a new EF Core migration:
+Funnel answers `/health/live` and `/health/ready` for the Kubernetes probes, and `/health` with the result of every check; readiness includes SQL Server. `GET /v1/opportunities` lists the demonstration tenant's opportunities, and `/openapi/v1.json` is the API's contract. With the owner's token, `POST /v1/opportunities` registers a posting by hand, and `GET` and `PUT /v1/opportunities/{id}/notes` read and replace an opportunity's notes. The registration endpoint is provisional: phase 2 removes it and manual entry moves to Catalog ([ADR 0002](./docs/adr/0002-catalog-is-the-single-entry-point-for-postings.md)). Removing it from `/v1` is a deliberate exception to the backward compatibility of [ADR 0011](./docs/adr/0011-web-app-lives-in-the-personal-site.md), which is why the contract marks it `x-provisional`. A schema change is a new EF Core migration:
 
 ```sh
 dotnet tool restore
@@ -63,4 +63,4 @@ docker run --rm -p 8080:8080 funnel-api
 
 ## Status
 
-Phase 1 is under way: Funnel is deployed by the pipeline and serves the demonstration tenant's opportunities from SQL Server. See the [roadmap](./docs/roadmap.md).
+Phase 1 is under way: Funnel is deployed by the pipeline, serves the demonstration tenant's opportunities from SQL Server, and lets the signed-in owner add postings by hand and keep notes on them. See the [roadmap](./docs/roadmap.md).
