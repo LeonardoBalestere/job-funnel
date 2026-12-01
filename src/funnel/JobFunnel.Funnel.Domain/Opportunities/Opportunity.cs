@@ -55,6 +55,11 @@ public sealed class Opportunity
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>
+    /// When anything about the Opportunity last changed, its notes included. The Follow-up and
+    /// No-response Periods are measured from Transitions and Follow-ups, never from this (Funnel
+    /// rules 6 and 7).
+    /// </summary>
     public DateTimeOffset UpdatedAt { get; private set; }
 
     /// <summary>
@@ -134,16 +139,16 @@ public sealed class Opportunity
     {
         ArgumentNullException.ThrowIfNull(notes);
         Notes = notes;
-        Changed(at);
+        MarkChanged(at);
     }
 
     private void Record(Transition transition)
     {
         _transitions.Add(transition);
-        Changed(transition.OccurredAt);
+        MarkChanged(transition.OccurredAt);
     }
 
-    private void Changed(DateTimeOffset at)
+    private void MarkChanged(DateTimeOffset at)
     {
         UpdatedAt = at;
         Version++;

@@ -14,14 +14,22 @@ public sealed class ReplaceNotesHandler(IOpportunityRepository opportunities, Ti
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        var opportunity = await opportunities.FindAsync(command.OpportunityId, cancellationToken);
-        if (opportunity is null)
+        // Notes are replaced as a whole, so a replace that loses a race to another write is applied
+        // again on top of it, as if the two had come one after the other. Each lost race means
+        // another write was saved, so the attempts end.
+        while (true)
         {
-            return false;
-        }
+            var opportunity = await opportunities.FindAsync(command.OpportunityId, cancellationToken);
+            if (opportunity is null)
+            {
+                return false;
+            }
 
-        opportunity.ReplaceNotes(command.Notes, time.GetUtcNow());
-        await opportunities.SaveChangesAsync(cancellationToken);
-        return true;
+            opportunity.ReplaceNotes(command.Notes, time.GetUtcNow());
+            if (await opportunities.TrySaveChangesAsync(cancellationToken))
+            {
+                return true;
+            }
+        }
     }
 }

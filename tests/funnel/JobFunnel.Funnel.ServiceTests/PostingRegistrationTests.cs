@@ -11,20 +11,17 @@ public class PostingRegistrationTests(FunnelService service)
 {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    private static async Task<JsonArray> ListAsync(HttpClient client) =>
-        (await client.GetFromJsonAsync<JsonObject>("/v1/opportunities", Cancellation))!["items"]!.AsArray();
-
     [Fact]
     public async Task A_posting_added_by_hand_enters_the_funnel_as_to_apply_with_its_posting_snapshot()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
         var posting = Postings.Manual();
 
-        using var response = await client.PostAsJsonAsync(Postings.Register, posting, Cancellation);
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
         var registered = await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
-        var item = (await ListAsync(client)).ShouldHaveSingleItem()!;
+        var item = (await FunnelApi.ListAsync(client)).ShouldHaveSingleItem()!;
         ((string?)item["id"]).ShouldBe((string?)registered!["id"]);
         ((string?)item["postingId"]).ShouldBe((string?)posting["postingId"]);
         ((string?)item["status"]).ShouldBe("ToApply");
@@ -52,10 +49,10 @@ public class PostingRegistrationTests(FunnelService service)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
 
-        using var response = await client.PostAsJsonAsync(Postings.Register, Postings.Found(origin), Cancellation);
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, Postings.Found(origin), Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
-        var item = (await ListAsync(client)).ShouldHaveSingleItem()!;
+        var item = (await FunnelApi.ListAsync(client)).ShouldHaveSingleItem()!;
         ((string?)item["status"]).ShouldBe("New");
         ((string?)item["origin"]).ShouldBe(origin);
         ((int?)item["fitScore"]).ShouldBe(82);
@@ -67,17 +64,17 @@ public class PostingRegistrationTests(FunnelService service)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
         var original = Postings.Manual();
-        using var first = await client.PostAsJsonAsync(Postings.Register, original, Cancellation);
+        using var first = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, original, Cancellation);
         var registered = await first.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
         var resubmitted = Postings.Found("AutomatedSearch", (string?)original["postingId"]);
         resubmitted["title"] = "Another title for the same posting";
 
-        using var again = await client.PostAsJsonAsync(Postings.Register, resubmitted, Cancellation);
+        using var again = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, resubmitted, Cancellation);
 
         again.StatusCode.ShouldBe(HttpStatusCode.OK);
         var existing = await again.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
         ((string?)existing!["id"]).ShouldBe((string?)registered!["id"]);
-        var item = (await ListAsync(client)).ShouldHaveSingleItem()!;
+        var item = (await FunnelApi.ListAsync(client)).ShouldHaveSingleItem()!;
         ((string?)item["title"]).ShouldBe("Backend Engineer, Integrations");
         ((string?)item["origin"]).ShouldBe("Manual");
         ((string?)item["status"]).ShouldBe("ToApply");
@@ -89,12 +86,12 @@ public class PostingRegistrationTests(FunnelService service)
         using var client = service.SignedInAs(Opportunities.NewTenant());
         var postingId = Opportunities.NewPostingId();
         // Warmed up, so the requests race to the database instead of queueing behind start-up.
-        using (await client.PostAsJsonAsync(Postings.Register, Postings.Manual(), Cancellation))
+        using (await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, Postings.Manual(), Cancellation))
         {
         }
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 16)
-            .Select(_ => client.PostAsJsonAsync(Postings.Register, Postings.Manual(postingId), Cancellation)));
+            .Select(_ => client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, Postings.Manual(postingId), Cancellation)));
 
         try
         {
@@ -102,7 +99,7 @@ public class PostingRegistrationTests(FunnelService service)
             responses.Count(r => r.StatusCode == HttpStatusCode.Created).ShouldBe(1);
             var ids = await Task.WhenAll(responses.Select(async r => (string?)(await r.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["id"]));
             ids.Distinct().ShouldHaveSingleItem();
-            (await ListAsync(client)).Count(item => (string?)item!["postingId"] == postingId).ShouldBe(1);
+            (await FunnelApi.ListAsync(client)).Count(item => (string?)item!["postingId"] == postingId).ShouldBe(1);
         }
         finally
         {
@@ -119,19 +116,20 @@ public class PostingRegistrationTests(FunnelService service)
         using var client = service.Factory.CreateClient();
         var posting = Postings.Manual();
 
-        using var response = await client.PostAsJsonAsync(Postings.Register, posting, Cancellation);
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        (await ListAsync(client)).ShouldNotContain(item => (string?)item!["postingId"] == (string?)posting["postingId"]);
+        (await FunnelApi.ListAsync(client)).ShouldNotContain(item => (string?)item!["postingId"] == (string?)posting["postingId"]);
     }
-
-    private const string TooLongPostingId = "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0\"";
 
     // Each case replaces one field of a valid posting with a JSON value, or removes it when null.
     [Theory]
     [InlineData("postingId", null)]
     [InlineData("postingId", "\"  \"")]
-    [InlineData("postingId", TooLongPostingId)]
+    [InlineData("postingId", "\"not-a-posting-id\"")]
+    [InlineData("postingId", "\"A1B2C3D4E5F60718\"")]
+    [InlineData("postingId", "\"a1b2c3d4e5f6071\"")]
+    [InlineData("postingId", "\"a1b2c3d4e5f607189\"")]
     [InlineData("title", null)]
     [InlineData("title", "\"\"")]
     [InlineData("company", "null")]
@@ -148,7 +146,7 @@ public class PostingRegistrationTests(FunnelService service)
     public async Task A_posting_that_is_not_valid_is_rejected_and_not_registered(string field, string? json)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var posting = Postings.Manual();
+        var posting = Postings.Found("AutomatedSearch");
         if (json is null)
         {
             posting.Remove(field);
@@ -158,11 +156,26 @@ public class PostingRegistrationTests(FunnelService service)
             posting[field] = JsonNode.Parse(json);
         }
 
-        using var response = await client.PostAsJsonAsync(Postings.Register, posting, Cancellation);
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
-        (await ListAsync(client)).ShouldBeEmpty();
+        (await FunnelApi.ListAsync(client)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("fitScore", "80")]
+    [InlineData("fitReason", "\"Matches .NET.\"")]
+    public async Task A_posting_added_by_hand_has_no_fit_assessment(string field, string json)
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+        var posting = Postings.Manual();
+        posting[field] = JsonNode.Parse(json);
+
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await FunnelApi.ListAsync(client)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -172,7 +185,7 @@ public class PostingRegistrationTests(FunnelService service)
         var posting = Postings.Manual();
         posting["title"] = new string('a', 301);
 
-        using var response = await client.PostAsJsonAsync(Postings.Register, posting, Cancellation);
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var problem = await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
@@ -195,10 +208,10 @@ public class PostingRegistrationTests(FunnelService service)
             ["terms"] = null,
         };
 
-        using var response = await client.PostAsJsonAsync(Postings.Register, posting, Cancellation);
+        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
-        var item = (await ListAsync(client)).ShouldHaveSingleItem()!;
+        var item = (await FunnelApi.ListAsync(client)).ShouldHaveSingleItem()!;
         ((string?)item["location"]).ShouldBe("");
         ((string?)item["level"]).ShouldBe("");
         ((string?)item["channel"]).ShouldBe("");

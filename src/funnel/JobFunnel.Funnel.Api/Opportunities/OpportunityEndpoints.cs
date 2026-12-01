@@ -97,14 +97,10 @@ internal static class OpportunityEndpoints
         ReplaceNotesHandler handler,
         CancellationToken cancellationToken)
     {
-        if (request.Notes is not { } notes)
+        if (request.Notes is not { Length: <= MaxNotesLength } notes)
         {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["notes"] = ["Required; an empty text clears the notes."] });
-        }
-
-        if (notes.Length > MaxNotesLength)
-        {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["notes"] = [$"At most {MaxNotesLength} characters."] });
+            var problem = request.Notes is null ? "Required; an empty text clears the notes." : $"At most {MaxNotesLength} characters.";
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["notes"] = [problem] });
         }
 
         return await handler.HandleAsync(new ReplaceNotes(id, notes), cancellationToken)

@@ -38,7 +38,21 @@ internal sealed class OpportunityRepository(FunnelDbContext db) : IOpportunityRe
         }
     }
 
-    public Task SaveChangesAsync(CancellationToken cancellationToken) => db.SaveChangesAsync(cancellationToken);
+    // The Version concurrency token makes a write to an Opportunity that changed since it was
+    // loaded affect no row, which EF Core reports as a concurrency conflict.
+    public async Task<bool> TrySaveChangesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
 
     // SQL Server's 2601 is a duplicate key in a unique index; the index name tells which one.
     private static bool IsSecondOpportunityForPosting(DbUpdateException exception) =>

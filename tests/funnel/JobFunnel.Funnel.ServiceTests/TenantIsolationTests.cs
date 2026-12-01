@@ -46,27 +46,26 @@ public class TenantIsolationTests(FunnelService service)
     {
         var postingId = Opportunities.NewPostingId();
         using var other = service.SignedInAs(Opportunities.NewTenant());
-        using var registeredByOther = await other.PostAsJsonAsync(Postings.Register, Postings.Manual(postingId), Cancellation);
+        var othersOpportunity = await FunnelApi.RegisterAsync(other, Postings.Manual(postingId));
         using var client = service.SignedInAs(Opportunities.NewTenant());
 
-        using var response = await client.PostAsJsonAsync(Postings.Register, Postings.Manual(postingId), Cancellation);
+        // RegisterAsync asserts the posting was created, not found already registered.
+        var opportunity = await FunnelApi.RegisterAsync(client, Postings.Manual(postingId));
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Created);
-        var list = await client.GetFromJsonAsync<JsonObject>("/v1/opportunities", Cancellation);
-        list!["items"]!.AsArray().Select(item => (string?)item!["postingId"]).ShouldBe([postingId]);
-        (await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["id"]!.GetValue<string>()
-            .ShouldNotBe((await registeredByOther.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["id"]!.GetValue<string>());
+        opportunity.ShouldNotBe(othersOpportunity);
+        (await FunnelApi.ListAsync(client)).Select(item => (string?)item!["postingId"]).ShouldBe([postingId]);
     }
 
     [Fact]
     public async Task An_anonymous_visitor_never_reads_another_tenants_notes()
     {
         using var owner = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await OpportunityNotesTests.RegisterAsync(owner);
-        using var written = await OpportunityNotesTests.ReplaceAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        var opportunity = await FunnelApi.RegisterAsync(owner);
+        using var written = await FunnelApi.ReplaceNotesAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        written.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var anonymous = service.Factory.CreateClient();
 
-        using var response = await anonymous.GetAsync(Postings.NotesOf(opportunity), Cancellation);
+        using var response = await anonymous.GetAsync(FunnelApi.NotesOf(opportunity), Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         (await response.Content.ReadAsStringAsync(Cancellation)).ShouldNotContain("EUR 80k");
@@ -76,16 +75,17 @@ public class TenantIsolationTests(FunnelService service)
     public async Task A_tenant_can_neither_read_nor_replace_another_tenants_notes()
     {
         using var owner = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await OpportunityNotesTests.RegisterAsync(owner);
-        using var written = await OpportunityNotesTests.ReplaceAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        var opportunity = await FunnelApi.RegisterAsync(owner);
+        using var written = await FunnelApi.ReplaceNotesAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
+        written.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var other = service.SignedInAs(Opportunities.NewTenant());
 
-        using var read = await other.GetAsync(Postings.NotesOf(opportunity), Cancellation);
-        using var replace = await OpportunityNotesTests.ReplaceAsync(other, opportunity, "Overwritten by another tenant");
+        using var read = await other.GetAsync(FunnelApi.NotesOf(opportunity), Cancellation);
+        using var replace = await FunnelApi.ReplaceNotesAsync(other, opportunity, "Overwritten by another tenant");
 
         read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         replace.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-        (await OpportunityNotesTests.ReadAsync(owner, opportunity)).ShouldBe("Private: salary agreed at EUR 80k.");
+        (await FunnelApi.ReadNotesAsync(owner, opportunity)).ShouldBe("Private: salary agreed at EUR 80k.");
     }
 
     [Fact]

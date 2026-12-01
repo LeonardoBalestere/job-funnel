@@ -5,12 +5,14 @@ namespace JobFunnel.Funnel.Application.Opportunities;
 
 /// <summary>
 /// Puts a Job Posting into the current tenant's funnel as an Opportunity carrying its Posting
-/// Snapshot. It is the only way an Opportunity is created (Funnel rule 1).
+/// Snapshot, as <see cref="OpportunityStatus.ToApply"/> when it was added by hand and as
+/// <see cref="OpportunityStatus.New"/> otherwise.
 /// </summary>
 /// <remarks>
-/// In phase 1 the owner sends it through a provisional endpoint. From phase 2 the consumer of
-/// <c>PostingCataloged</c> sends it, in a scope that acts for the event's tenant, and the
-/// endpoint is removed (ADR 0002).
+/// Funnel rule 1 has an Opportunity created only by consuming <c>PostingCataloged</c>. Until
+/// Catalog exists, the owner sends this command through a provisional endpoint instead; from
+/// phase 2 that consumer sends it, in a scope that acts for the event's tenant, and the endpoint
+/// is removed (ADR 0002).
 /// </remarks>
 public sealed record RegisterPosting(string PostingId, PostingSnapshot Posting);
 

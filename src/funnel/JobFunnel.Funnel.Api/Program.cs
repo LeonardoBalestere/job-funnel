@@ -64,6 +64,6 @@ app.MapFunnelHealthChecks();
 app.MapOpenApi();
 var v1 = app.MapGroup("/v1");
 v1.MapOpportunityEndpoints();
-v1.MapProvisionalPostingRegistration();
+v1.MapProvisionalRegistrationEndpoint();
 
 await app.RunAsync();

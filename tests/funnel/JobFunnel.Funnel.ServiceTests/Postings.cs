@@ -7,8 +7,6 @@ namespace JobFunnel.Funnel.ServiceTests;
 /// </summary>
 internal static class Postings
 {
-    public static readonly Uri Register = new("/v1/opportunities", UriKind.Relative);
-
     /// <summary>
     /// A posting the owner adds by hand: it has no fit assessment.
     /// </summary>
@@ -41,6 +39,4 @@ internal static class Postings
         posting["fitReason"] = "Matches .NET and SQL Server.";
         return posting;
     }
-
-    public static Uri NotesOf(string opportunityId) => new($"/v1/opportunities/{opportunityId}/notes", UriKind.Relative);
 }

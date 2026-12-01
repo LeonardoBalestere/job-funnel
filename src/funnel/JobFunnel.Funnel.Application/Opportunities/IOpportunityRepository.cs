@@ -25,7 +25,8 @@ public interface IOpportunityRepository
     Task<bool> TryAddAsync(Opportunity opportunity, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Saves the changes made to the Opportunities this repository loaded.
+    /// Saves the changes made to the Opportunities this repository loaded. False, discarding them,
+    /// when one of those Opportunities changed since it was loaded.
     /// </summary>
-    Task SaveChangesAsync(CancellationToken cancellationToken);
+    Task<bool> TrySaveChangesAsync(CancellationToken cancellationToken);
 }

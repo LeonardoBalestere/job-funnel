@@ -11,26 +11,13 @@ public class OpportunityNotesTests(FunnelService service)
 {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    internal static async Task<string> RegisterAsync(HttpClient client)
-    {
-        using var response = await client.PostAsJsonAsync(Postings.Register, Postings.Manual(), Cancellation);
-        response.StatusCode.ShouldBe(HttpStatusCode.Created);
-        return (string)(await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["id"]!;
-    }
-
-    internal static Task<HttpResponseMessage> ReplaceAsync(HttpClient client, string opportunityId, string? notes) =>
-        client.PutAsJsonAsync(Postings.NotesOf(opportunityId), new JsonObject { ["notes"] = notes }, Cancellation);
-
-    internal static async Task<string?> ReadAsync(HttpClient client, string opportunityId) =>
-        (string?)(await client.GetFromJsonAsync<JsonObject>(Postings.NotesOf(opportunityId), Cancellation))!["notes"];
-
     [Fact]
     public async Task A_new_opportunity_has_no_notes()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await RegisterAsync(client);
+        var opportunity = await FunnelApi.RegisterAsync(client);
 
-        var notes = await ReadAsync(client, opportunity);
+        var notes = await FunnelApi.ReadNotesAsync(client, opportunity);
 
         notes.ShouldBe("");
     }
@@ -39,25 +26,26 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task The_owner_replaces_an_opportunitys_notes_and_reads_the_latest_back()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await RegisterAsync(client);
-        using var first = await ReplaceAsync(client, opportunity, "Recruiter: Ana. Salary agreed at EUR 80k.");
+        var opportunity = await FunnelApi.RegisterAsync(client);
+        using var first = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana. Salary agreed at EUR 80k.");
 
-        using var second = await ReplaceAsync(client, opportunity, "Second round on Friday with the CTO.");
+        using var second = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Second round on Friday with the CTO.");
 
         first.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         second.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-        (await ReadAsync(client, opportunity)).ShouldBe("Second round on Friday with the CTO.");
+        (await FunnelApi.ReadNotesAsync(client, opportunity)).ShouldBe("Second round on Friday with the CTO.");
     }
 
     [Fact]
     public async Task Editing_notes_leaves_the_opportunity_where_it_stands_in_the_funnel()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await RegisterAsync(client);
+        var opportunity = await FunnelApi.RegisterAsync(client);
 
-        using var response = await ReplaceAsync(client, opportunity, "Recruiter: Ana.");
+        using var response = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana.");
 
-        var item = (await client.GetFromJsonAsync<JsonObject>("/v1/opportunities", Cancellation))!["items"]!.AsArray().ShouldHaveSingleItem()!;
+        response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        var item = (await FunnelApi.ListAsync(client)).ShouldHaveSingleItem()!;
         ((string?)item["status"]).ShouldBe("ToApply");
         item["appliedAt"].ShouldBeNull();
     }
@@ -68,8 +56,8 @@ public class OpportunityNotesTests(FunnelService service)
         using var client = service.SignedInAs(Opportunities.NewTenant());
         var unknown = Guid.NewGuid().ToString();
 
-        using var read = await client.GetAsync(Postings.NotesOf(unknown), Cancellation);
-        using var replace = await ReplaceAsync(client, unknown, "Recruiter: Ana.");
+        using var read = await client.GetAsync(FunnelApi.NotesOf(unknown), Cancellation);
+        using var replace = await FunnelApi.ReplaceNotesAsync(client, unknown, "Recruiter: Ana.");
 
         read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         replace.StatusCode.ShouldBe(HttpStatusCode.NotFound);
@@ -81,12 +69,12 @@ public class OpportunityNotesTests(FunnelService service)
         using var client = service.Factory.CreateClient();
         var list = await client.GetFromJsonAsync<JsonObject>("/v1/opportunities", Cancellation);
         var opportunity = (string)list!["items"]!.AsArray()[0]!["id"]!;
-        var before = await ReadAsync(client, opportunity);
+        var before = await FunnelApi.ReadNotesAsync(client, opportunity);
 
-        using var response = await ReplaceAsync(client, opportunity, "Vandalized");
+        using var response = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Vandalized");
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        (await ReadAsync(client, opportunity)).ShouldBe(before);
+        (await FunnelApi.ReadNotesAsync(client, opportunity)).ShouldBe(before);
     }
 
     [Theory]
@@ -95,10 +83,10 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task Notes_are_required_to_replace_them(string body)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await RegisterAsync(client);
+        var opportunity = await FunnelApi.RegisterAsync(client);
         using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
 
-        using var response = await client.PutAsync(Postings.NotesOf(opportunity), content, Cancellation);
+        using var response = await client.PutAsync(FunnelApi.NotesOf(opportunity), content, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
@@ -108,12 +96,40 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task Notes_longer_than_20000_characters_are_rejected_and_the_old_ones_kept()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await RegisterAsync(client);
-        using var kept = await ReplaceAsync(client, opportunity, "Recruiter: Ana.");
+        var opportunity = await FunnelApi.RegisterAsync(client);
+        using var kept = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana.");
+        kept.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
-        using var response = await ReplaceAsync(client, opportunity, new string('a', 20_001));
+        using var response = await FunnelApi.ReplaceNotesAsync(client, opportunity, new string('a', 20_001));
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await ReadAsync(client, opportunity)).ShouldBe("Recruiter: Ana.");
+        (await FunnelApi.ReadNotesAsync(client, opportunity)).ShouldBe("Recruiter: Ana.");
+    }
+
+    [Fact]
+    public async Task Replacing_the_notes_from_several_places_at_once_fails_none_and_keeps_one_of_them()
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await FunnelApi.RegisterAsync(client);
+        // Warmed up, so the requests race to the database instead of queueing behind start-up.
+        using (await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana."))
+        {
+        }
+
+        string[] texts = [.. Enumerable.Range(1, 16).Select(i => $"Draft {i}")];
+        var responses = await Task.WhenAll(texts.Select(text => FunnelApi.ReplaceNotesAsync(client, opportunity, text)));
+
+        try
+        {
+            responses.Select(r => r.StatusCode).ShouldAllBe(status => status == HttpStatusCode.NoContent);
+            texts.ShouldContain(await FunnelApi.ReadNotesAsync(client, opportunity));
+        }
+        finally
+        {
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+        }
     }
 }
