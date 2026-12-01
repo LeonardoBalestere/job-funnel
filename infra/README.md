@@ -114,16 +114,24 @@ To check recovery, terminate the instance from the EC2 console: the auto scaling
 
 ### 5. Sign in as the owner
 
-Cognito e-mails the owner a temporary password when the user is created. The web app signs in through the hosted pages with the authorization code flow and PKCE, using the values in `terraform output sign_in`; on first sign-in Cognito asks for a new password. To check a token without the web app, open in a browser (the PKCE challenge below is RFC 7636's example, for this check only):
-
-```text
-<hosted_ui>/oauth2/authorize?response_type=code&client_id=<client_id>&redirect_uri=<callback_url>&scope=openid+email&code_challenge_method=S256&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGKSsW_ST4
-```
-
-Sign in, take the `code` from the address the browser is sent to, and exchange it:
+Cognito e-mails the owner a temporary password when the user is created. The web app signs in through the hosted pages with the authorization code flow and PKCE, using the values in `terraform output sign_in`; on first sign-in Cognito asks for a new password. To check a token without the web app, make a PKCE pair for this check only:
 
 ```bash
-curl -s -X POST '<hosted_ui>/oauth2/token' -d grant_type=authorization_code -d client_id='<client_id>' -d redirect_uri='<callback_url>' -d code='<code>' -d code_verifier=dBjftJeZ4CVP-mJ0kF5K1ETCoqKdGy2-oAX2_rtozo4
+verifier=$(openssl rand -base64 48 | tr '+/' '-_' | tr -d '=[:space:]')
+challenge=$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+echo "$challenge"
+```
+
+Open in a browser, with the challenge just printed:
+
+```text
+<hosted_ui>/oauth2/authorize?response_type=code&client_id=<client_id>&redirect_uri=<callback_url>&scope=openid+email&code_challenge_method=S256&code_challenge=<challenge>
+```
+
+Sign in, take the `code` from the address the browser is sent to, and exchange it in the same shell, which still holds the verifier. The code is valid for five minutes and only once; a verifier that does not match the challenge also uses it up, with `invalid_request`.
+
+```bash
+curl -s -X POST '<hosted_ui>/oauth2/token' -d grant_type=authorization_code -d client_id='<client_id>' -d redirect_uri='<callback_url>' -d code='<code>' -d code_verifier="$verifier"
 ```
 
 Then call Funnel with the `access_token` from the answer; it lists the owner's opportunities, not the demonstration's:
