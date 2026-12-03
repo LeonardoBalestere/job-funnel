@@ -15,3 +15,4 @@ Every job posting, whether submitted by the search agent or typed in by the owne
 
 - A manually added posting appears in the funnel asynchronously, about a second later, announced over the real-time hub.
 - Funnel holds a copy of the posting's display fields, kept current by `PostingRecataloged` and guarded by the posting's version.
+- Until Catalog exists, the owner adds postings through a provisional Funnel endpoint, which derives each posting's id with Catalog's [link normalization](../domain-model.md#link-normalization). Phase 2 removes the endpoint and moves that function into Catalog, so the postings added in phase 1 keep their ids.

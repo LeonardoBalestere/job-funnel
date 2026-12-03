@@ -71,7 +71,7 @@ public class NormalizedLinkTests
 
     [Theory]
     [MemberData(nameof(UndocumentedExamples))]
-    public void A_link_keeps_everything_normalization_does_not_remove(string link, string normalized)
+    public void A_link_normalizes_by_the_same_rules_in_cases_the_documented_table_leaves_out(string link, string normalized)
     {
         NormalizedLink.Of(new Uri(link)).Value.ShouldBe(normalized);
     }
@@ -97,6 +97,8 @@ public class NormalizedLinkTests
     [InlineData("mailto:jobs@jobs.example", UriKind.Absolute)]
     public void Only_an_absolute_http_or_https_link_is_a_posting_link(string link, UriKind kind)
     {
+        NormalizedLink.TryOf(new Uri(link, kind), out var normalized).ShouldBeFalse();
+        normalized.ShouldBeNull();
         Should.Throw<ArgumentException>(() => NormalizedLink.Of(new Uri(link, kind)));
     }
 }

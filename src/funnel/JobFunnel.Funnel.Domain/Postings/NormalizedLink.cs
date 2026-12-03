@@ -52,30 +52,42 @@ public sealed class NormalizedLink
     public static NormalizedLink Of(Uri link)
     {
         ArgumentNullException.ThrowIfNull(link);
-        if (!link.IsAbsoluteUri || (link.Scheme != Uri.UriSchemeHttp && link.Scheme != Uri.UriSchemeHttps))
+        return TryOf(link, out var normalized)
+            ? normalized
+            : throw new ArgumentException("A posting's link is an absolute http or https link.", nameof(link));
+    }
+
+    /// <summary>
+    /// Normalizes <paramref name="link"/> as <see cref="Of"/> does, or returns false when it is not
+    /// an absolute http or https link, the only links a Job Posting has.
+    /// </summary>
+    public static bool TryOf(Uri? link, [NotNullWhen(true)] out NormalizedLink? normalized)
+    {
+        normalized = null;
+        if (link is not { IsAbsoluteUri: true } || (link.Scheme != Uri.UriSchemeHttp && link.Scheme != Uri.UriSchemeHttps))
         {
-            throw new ArgumentException("A posting's link is an absolute http or https link.", nameof(link));
+            return false;
         }
 
         // Uri has already lowercased the scheme and host, resolved dot segments and percent-encoded
         // the path and query.
-        var normalized = new StringBuilder(Uri.UriSchemeHttps).Append(Uri.SchemeDelimiter);
+        var value = new StringBuilder(Uri.UriSchemeHttps).Append(Uri.SchemeDelimiter);
         if (link.UserInfo.Length > 0)
         {
-            normalized.Append(link.UserInfo).Append('@');
+            value.Append(link.UserInfo).Append('@');
         }
 
         // A host name in Punycode, so one written in Unicode gives the same link; an IPv6 address
         // keeps its brackets.
-        normalized.Append(link.HostNameType == UriHostNameType.Dns ? link.IdnHost : link.Host);
+        value.Append(link.HostNameType == UriHostNameType.Dns ? link.IdnHost : link.Host);
 
         // An http link's default port is 80, and 443 is the default of the https it becomes.
         if (!link.IsDefaultPort && link.Port != HttpsPort)
         {
-            normalized.Append(':').Append(link.Port);
+            value.Append(':').Append(link.Port);
         }
 
-        normalized.Append(link.AbsolutePath);
+        value.Append(link.AbsolutePath);
 
         // Without the one '?' that starts the query, which is empty or starts with it. Sorted by name
         // with a stable sort, so parameters with the same name keep their order.
@@ -86,13 +98,12 @@ public sealed class NormalizedLink
             .ToList();
         if (parameters.Count > 0)
         {
-            normalized.Append('?').AppendJoin('&', parameters);
+            value.Append('?').AppendJoin('&', parameters);
         }
 
-        return new NormalizedLink(normalized.ToString());
+        normalized = new NormalizedLink(value.ToString());
+        return true;
     }
-
-    public override string ToString() => Value;
 
     private static string NameOf(string parameter) => parameter.Split('=', 2)[0];
 

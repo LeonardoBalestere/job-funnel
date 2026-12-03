@@ -19,6 +19,10 @@ namespace JobFunnel.Funnel.Api.Opportunities;
 /// </remarks>
 internal static class ProvisionalRegistrationEndpoint
 {
+    // The one statement of the rules, which NormalizedLink's unit tests check row for row.
+    private const string LinkNormalizationRules =
+        "https://github.com/LeonardoBalestere/job-funnel/blob/main/docs/domain-model.md#link-normalization";
+
     public static IEndpointRouteBuilder MapProvisionalRegistrationEndpoint(this IEndpointRouteBuilder v1)
     {
         v1.MapPost("/opportunities", RegisterAsync)
@@ -28,13 +32,12 @@ internal static class ProvisionalRegistrationEndpoint
             .WithDescription(
                 "Provisional until postings are cataloged: a later release removes this operation from v1, as an " +
                 "exception to the API's backward compatibility, and postings are added through the catalog instead. " +
-                "The posting id is derived from the link, which is normalized first: it becomes https, its scheme and " +
-                "host lowercase (the host in Punycode), and it loses its default port, its fragment and its tracking " +
-                "parameters (utm_*, gclid, fbclid, mc_cid, mc_eid, trk, refId and trackingId, by exact name); the other " +
-                "query parameters are sorted by name, and the path keeps its case. The id is the first 16 hexadecimal " +
-                "characters, in lowercase, of the SHA-1 of the normalized link encoded as UTF-8, and the opportunity " +
-                "keeps the normalized link. Links that normalize alike are the same posting. A posting added by hand " +
-                "(origin Manual) has no fit assessment and enters the funnel as ToApply; one found automatically " +
+                "The posting id is derived from the link, which is normalized first: among other rules it becomes https " +
+                "and loses its default port, its fragment and known tracking parameters, and its other query parameters " +
+                "are sorted by name. The id is the first 16 hexadecimal characters, in lowercase, of the SHA-1 of the " +
+                "normalized link encoded as UTF-8, and the opportunity keeps the normalized link, so links that " +
+                "normalize alike are the same posting. The rules, with examples: " + LinkNormalizationRules + ". " +
+                "A posting added by hand (origin Manual) has no fit assessment and enters the funnel as ToApply; one found automatically " +
                 "enters as New. Registering a posting the funnel already has changes nothing and answers 200 with the " +
                 "opportunity it already has.")
             .AddOpenApiOperationTransformer((operation, _, _) =>
@@ -145,11 +148,11 @@ internal sealed class RegisterPostingRequest
 
         // The column holds the normalized link, which can be longer: an http link gains a character
         // as https, and a host in Unicode grows in Punycode.
-        if (Url is not { IsAbsoluteUri: true } || (Url.Scheme != Uri.UriSchemeHttp && Url.Scheme != Uri.UriSchemeHttps))
+        if (!NormalizedLink.TryOf(Url, out var link))
         {
             errors["url"] = ["An absolute http or https link is required."];
         }
-        else if (NormalizedLink.Of(Url).Value.Length > PostingSnapshot.MaxUrlLength)
+        else if (link.Value.Length > PostingSnapshot.MaxUrlLength)
         {
             errors["url"] = [$"At most {PostingSnapshot.MaxUrlLength} characters once normalized."];
         }

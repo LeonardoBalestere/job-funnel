@@ -41,7 +41,7 @@ public class OpenApiTests(FunnelService service)
         var register = document!["paths"]!["/v1/opportunities"]!["post"]!;
         var description = register["description"]!.GetValue<string>();
         description.ShouldContain("SHA-1");
-        description.ShouldContain("tracking parameters");
+        description.ShouldContain("docs/domain-model.md#link-normalization");
         var schemas = document["components"]!["schemas"]!;
         schemas["RegisterPostingRequest"]!["properties"]!.AsObject().ShouldNotContainKey("postingId");
         schemas["RegisteredOpportunity"]!["properties"]!.AsObject().ShouldContainKey("postingId");
