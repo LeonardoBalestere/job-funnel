@@ -12,9 +12,9 @@ Aggregate root.
 
 | Field | Type | Rule |
 |---|---|---|
-| `id` | string | First 16 hexadecimal characters of the SHA-1 of the normalized link |
+| `id` | string | First 16 hexadecimal characters, in lowercase, of the SHA-1 of the normalized link encoded as UTF-8; see [Link normalization](#link-normalization) |
 | `aliases` | list of string | Ids of merged duplicates and ids derived before normalization. `list_posting_ids` returns them all |
-| `url` | string | http or https, without tracking parameters |
+| `url` | string | The normalized link |
 | `title` | string | Required |
 | `company` | string | Required |
 | `location` | string | Free text |
@@ -40,6 +40,36 @@ Rules:
 2. A posting's content changes only through curation or a duplicate merge. The search agent never edits an existing posting.
 3. A new posting whose normalized company and title match an existing one, under a different link, creates a duplicate candidate.
 4. In a merge one posting survives and the other becomes its alias.
+
+### Link normalization
+
+A posting's link is normalized before its id is derived, so that links to the same posting give the same id:
+
+1. `http` becomes `https`.
+2. The scheme and host become lowercase, and a host name is written in its ASCII form (Punycode). The path keeps its case.
+3. The default port is removed: 443, or 80 on an `http` link. Any other port is kept.
+4. The fragment is removed.
+5. A query parameter is removed only if its name is on a fixed list of tracking parameters, compared exactly, case included: any name starting with `utm_`, and `gclid`, `fbclid`, `mc_cid`, `mc_eid`, `trk`, `refId`, `trackingId`. Empty parameters are removed too. The remaining parameters keep their values as written and are sorted by name, in character-code order; parameters with the same name keep their order.
+6. The link is written as .NET's `Uri.AbsoluteUri` writes it once parsed: dot segments resolved, backslashes as slashes, spaces and characters outside ASCII percent-encoded. The normalized link is ASCII.
+
+The list removes only known tracking parameters on purpose, because the two possible errors do not cost the same. One posting left under two ids becomes a duplicate candidate that the owner resolves (rule 3). Two postings merged under one id lose one of them silently.
+
+| Link | Normalized link | Id |
+|---|---|---|
+| `https://jobs.example/fictitious/backend-engineer` | `https://jobs.example/fictitious/backend-engineer` | `5c3393ea0baea3b0` |
+| `http://Jobs.Example:80/fictitious/backend-engineer#apply` | `https://jobs.example/fictitious/backend-engineer` | `5c3393ea0baea3b0` |
+| `https://jobs.example/fictitious/backend-engineer?utm_source=newsletter&utm_medium=email&gclid=EAIaIQ` | `https://jobs.example/fictitious/backend-engineer` | `5c3393ea0baea3b0` |
+| `https://jobs.example/Fictitious/Backend-Engineer` | `https://jobs.example/Fictitious/Backend-Engineer` | `1f5526a22d5cd350` |
+| `https://jobs.example/jobs/view?trk=public_jobs&currentJobId=4012&refId=a1b2&trackingId=c3d4` | `https://jobs.example/jobs/view?currentJobId=4012` | `d8d25da61f3caa4e` |
+| `https://jobs.example/apply?team=platform&id=4012&fbclid=IwAR0&mc_cid=5f&mc_eid=9b` | `https://jobs.example/apply?id=4012&team=platform` | `183742d60dcf0eb2` |
+| `https://jobs.example/apply?id=4013&team=platform` | `https://jobs.example/apply?id=4013&team=platform` | `9e403fadfc606cf0` |
+| `https://jobs.example/apply?id=4012&team=platform&ref=newsletter` | `https://jobs.example/apply?id=4012&ref=newsletter&team=platform` | `2dd8f2abcd0e1a47` |
+| `https://jobs.example:8443/fictitious/backend-engineer` | `https://jobs.example:8443/fictitious/backend-engineer` | `781db275bfe7592f` |
+| `https://jobs.example` | `https://jobs.example/` | `50cb0eebe3911031` |
+| `https://jobs.example/vagas/desenvolvedor sênior` | `https://jobs.example/vagas/desenvolvedor%20s%C3%AAnior` | `9fbdab883bccaa06` |
+| `https://Empregos.Ação.example/vagas/backend` | `https://empregos.xn--ao-siap.example/vagas/backend` | `ce4f9cdd87d42950` |
+
+Until Catalog exists, Funnel derives the ids of the postings the owner registers by hand with the same function, which phase 2 moves into Catalog unchanged.
 
 ### Term
 
