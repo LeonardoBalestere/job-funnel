@@ -8,6 +8,7 @@
 # Needs Docker, jq, and the Funnel API built in Release, or FUNNEL_MIGRATE set to a command that
 # migrates the database named by ConnectionStrings__Funnel. Run from the repository's root:
 # deploy/restore/tests/backup_restore_test.sh
+# With KEEP=1, the container and the temporary directory are left behind for a look.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -66,7 +67,9 @@ cat >"$root/bin/aws" <<STUB
 case "\$1 \$2" in
   "s3api list-objects-v2")
     prefix=\$(for ((i = 1; i <= \$#; i++)); do [ "\${!i}" = --prefix ] && { j=\$((i + 1)); echo "\${!j}"; }; done)
-    (cd "$root/bucket/$BUCKET" 2>/dev/null && find . -type f -path "./\$prefix*" | sed 's|^\./||' | sort | tr '\n' '\t') ;;
+    # As the CLI does, "None" when there is nothing under the prefix.
+    keys=\$(cd "$root/bucket/$BUCKET" 2>/dev/null && find . -type f -path "./\$prefix*" | sed 's|^\./||' | sort | tr '\n' '\t')
+    echo "\${keys:-None}" ;;
   "s3 presign") echo "file://$root/bucket/\${3#s3://}" ;;
   "ec2 describe-instances") echo i-0123456789abcdef0 ;;
   "ssm send-command")
@@ -231,6 +234,13 @@ check "the demonstration's data comes back too" test "$(count "$DEMONSTRATION" O
 "$root/backup-job" >"$root/job-log" 2>&1
 check "the first backup after a restore is a full backup, starting a new chain" \
   test "$(find "$root/bucket/$BUCKET/Funnel/full" -name '*.bak' | wc -l)" -eq 2
+
+# --- A backup that cannot be downloaded ---------------------------------------------------------
+PATH="$root/node-bin:/usr/bin:/bin" ACTION=restore DATABASE=Funnel TARGET=Funnel_Partial CHECK=false \
+  BACKUP_URLS="$urls"$'\nfile:///nonexistent/Funnel/log/20261206T235900Z.trn' "$NODE_RESTORE" >"$root/output" 2>&1 </dev/null
+check "a backup that fails to download fails the restore" test $? -ne 0
+check "before anything is restored" \
+  test -z "$(sql -Q "SET NOCOUNT ON; SELECT name FROM sys.databases WHERE name = N'Funnel_Partial'" </dev/null)"
 
 # --- A broken log chain -------------------------------------------------------------------------
 "$root/backup-job" >"$root/job-log" 2>&1

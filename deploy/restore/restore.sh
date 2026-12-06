@@ -18,6 +18,8 @@
 #   BACKUP_BUCKET  the backup bucket, `terraform output -raw backup_bucket` in infra/base
 #   DATABASE       the database, Funnel unless set
 set -euo pipefail
+# Command substitutions fail on the first error too, as the rest of the script does.
+shopt -s inherit_errexit
 
 usage() {
   echo "usage: $0 check | $0 replace [--until <UTC time, such as 20261206T120000Z>]" >&2
@@ -57,9 +59,10 @@ find_node() {
 # The keys to restore, in order: the latest full backup taken at or before $1, then every log
 # backup after it, up to $1. Times sort as text.
 select_backups() {
-  local until=$1 key stamp full="" logs=()
-  for key in $(aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix "$DATABASE/" \
-    --query 'Contents[].Key' --output text); do
+  local until=$1 keys key stamp full="" logs=()
+  keys=$(aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix "$DATABASE/" \
+    --query 'Contents[].Key' --output text)
+  for key in $keys; do
     if [[ "$key" =~ ^$DATABASE/full/($STAMP)\.bak$ ]]; then
       stamp=${BASH_REMATCH[1]}
       [[ "$stamp" > "$until" ]] && continue

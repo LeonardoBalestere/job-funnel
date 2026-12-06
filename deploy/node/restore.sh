@@ -14,6 +14,8 @@
 #                drop it afterwards; the restore fails if they differ
 #   BACKUP_URLS  restore: one URL per line, the full backup first, then the log backups in order
 set -Eeuo pipefail
+# Command substitutions fail on the first error too, as the rest of the script does.
+shopt -s inherit_errexit
 
 : "${ACTION:?}" "${DATABASE:?}"
 
@@ -78,7 +80,7 @@ download() {
       file=$(printf '%s/%03d.trn' "$WORK_DIRECTORY" "$index")
     fi
     # shellcheck disable=SC2016 # expanded in the pod
-    curl -sSfL --retry 3 "$url" | in_pod /bin/bash -c 'cat >"$1"' copy "$file"
+    curl -sSfL --retry 3 "$url" | in_pod /bin/bash -c 'cat >"$1"' copy "$file" || return 1
     echo "$file"
     index=$((index + 1))
   done <<<"$BACKUP_URLS"
@@ -87,7 +89,9 @@ download() {
 # The MOVE clauses that put the full backup's files under the target's own names, so a copy never
 # touches the files of the database it was taken from.
 move_clauses() {
-  local full=$1 logical type data=0 logs=0 suffix
+  local full=$1 files logical type data=0 logs=0 suffix
+  # Read whole first: a failure inside a process substitution would go unnoticed.
+  files=$(sqlcmd_in_pod -h -1 -W -s '|' -Q "SET NOCOUNT ON; RESTORE FILELISTONLY FROM DISK = N'$full'" </dev/null)
   while IFS='|' read -r logical _ type _; do
     case "$type" in
       D) suffix=$([[ "$data" -eq 0 ]] && echo ".mdf" || echo "_$data.ndf"); data=$((data + 1)) ;;
@@ -95,16 +99,19 @@ move_clauses() {
       *) continue ;;
     esac
     printf ", MOVE N'%s' TO N'%s/%s%s'" "${logical//\'/\'\'}" "$DATA_DIRECTORY" "$TARGET" "$suffix"
-  done < <(sqlcmd_in_pod -h -1 -W -s '|' -Q "SET NOCOUNT ON; RESTORE FILELISTONLY FROM DISK = N'$full'" </dev/null)
+  done <<<"$files"
 }
 
 restore() {
-  local files=() moves replace=""
-  mapfile -t files < <(download)
-  if [[ "${#files[@]}" -eq 0 ]]; then
+  local downloaded files=() moves replace=""
+  # A failed download must stop the restore: with a log backup missing at the end of the chain,
+  # the database would otherwise come online without it.
+  downloaded=$(download)
+  if [[ -z "$downloaded" ]]; then
     log "ERROR: no backup to restore"
     return 1
   fi
+  mapfile -t files <<<"$downloaded"
   log "restoring $TARGET from a full backup and $((${#files[@]} - 1)) log backups"
 
   moves=$(move_clauses "${files[0]}")

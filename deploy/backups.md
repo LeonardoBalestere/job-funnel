@@ -114,7 +114,7 @@ The next backup is a full one, since the database was restored since its last fu
 
 ## Tests
 
-The `Build, style and tests` job runs [`restore/tests/backup_restore_test.sh`](./restore/tests/backup_restore_test.sh): SQL Server in Docker, with the schema and demonstration data of the API's own migrations and an owner tenant's opportunities added between backups. It runs the backup job's two scripts as the CronJob does, then `restore.sh check` and `restore.sh replace --until`, with stand-ins only for AWS (the bucket is a directory) and Kubernetes (the pod is the container). It covers the full and log backups, the switch to the full recovery model, a failed backup, a copy that matches and one that does not, a restore to a point in time, and a broken log chain. Locally, with Docker and the API built in Release:
+The `Build, style and tests` job runs [`restore/tests/backup_restore_test.sh`](./restore/tests/backup_restore_test.sh): SQL Server in Docker, with the schema and demonstration data of the API's own migrations and an owner tenant's opportunities added between backups. It runs the backup job's two scripts as the CronJob does, then `restore.sh check` and `restore.sh replace --until`, with stand-ins only for AWS (the bucket is a directory) and Kubernetes (the pod is the container). It covers the full and log backups, the switch to the full recovery model, a failed backup, a copy that matches and one that does not, a restore to a point in time, a backup that fails to download, and a broken log chain. Locally, with Docker and the API built in Release:
 
 ```sh
 dotnet build --configuration Release
