@@ -30,6 +30,24 @@ internal static class OpportunityEndpoints
                 "The notes are replaced as a whole; an empty text clears them. Editing notes does not change the " +
                 "status: it records no transition and does not restart the follow-up period.");
 
+        opportunities.MapPost("/{id:guid}/transitions", ChangeStatusAsync)
+            .WithName("ChangeOpportunityStatus")
+            .WithSummary("Changes an opportunity's status, recording a transition")
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .WithDescription(
+                "Moves the opportunity to any later status, skipping the ones in between when reality did, or " +
+                "discards it. Discarded requires a discard reason, and no other status takes one. The request names " +
+                "the version of the opportunity the change was decided on, as the list shows it; when the " +
+                "opportunity changed since, nothing changes and the answer is 409. A change the funnel's rules do not " +
+                "allow, such as one to the current or an earlier status, or one to a discarded opportunity, answers " +
+                "422. The application date is set the first time the opportunity reaches Applied or a later status " +
+                "and never changes afterwards.");
+
+        opportunities.MapGet("/{id:guid}/transitions", GetTransitionsAsync)
+            .WithName("GetOpportunityTransitions")
+            .WithSummary("Lists an opportunity's transitions, in the order they happened");
+
         return v1;
     }
 
@@ -107,7 +125,83 @@ internal static class OpportunityEndpoints
             ? TypedResults.NoContent()
             : TypedResults.NotFound();
     }
+
+    private static async Task<Results<Ok<StatusChangedOpportunity>, NotFound, ValidationProblem, ProblemHttpResult>> ChangeStatusAsync(
+        Guid id,
+        ChangeStatusRequest request,
+        ChangeStatusHandler handler,
+        CancellationToken cancellationToken)
+    {
+        // Binding accepts any number for an enum; only the named values are valid.
+        var errors = new Dictionary<string, string[]>();
+        if (request.Status is not { } status)
+        {
+            errors["status"] = ["Required."];
+        }
+        else if (!Enum.IsDefined(status))
+        {
+            errors["status"] = ["Unknown status."];
+        }
+
+        if (request.DiscardReason is { } reason && !Enum.IsDefined(reason))
+        {
+            errors["discardReason"] = ["Unknown discard reason."];
+        }
+        else if (request.Status == OpportunityStatus.Discarded && request.DiscardReason is null)
+        {
+            errors["discardReason"] = ["Required to discard an opportunity."];
+        }
+        else if (request.Status is not null and not OpportunityStatus.Discarded && request.DiscardReason is not null)
+        {
+            errors["discardReason"] = ["Only a discarded opportunity has a discard reason."];
+        }
+
+        if (request.Version is not >= 1)
+        {
+            errors["version"] = [request.Version is null ? "Required." : "At least 1."];
+        }
+
+        if (errors.Count > 0)
+        {
+            return TypedResults.ValidationProblem(errors);
+        }
+
+        var command = new ChangeStatus(id, request.Status!.Value, request.DiscardReason, request.Version!.Value);
+        return await handler.HandleAsync(command, cancellationToken) switch
+        {
+            StatusChange.Changed changed => TypedResults.Ok(changed.Opportunity),
+            StatusChange.NotFound => TypedResults.NotFound(),
+            StatusChange.VersionConflict => TypedResults.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                detail: "The opportunity changed since that version; read it again and decide on its current status."),
+            StatusChange.RuleBroken broken => TypedResults.Problem(
+                statusCode: StatusCodes.Status422UnprocessableEntity,
+                detail: broken.Reason),
+            var other => throw new InvalidOperationException($"Unexpected outcome {other}."),
+        };
+    }
+
+    private static async Task<Results<Ok<TransitionListResponse>, NotFound>> GetTransitionsAsync(
+        Guid id,
+        IOpportunityQueries queries,
+        CancellationToken cancellationToken) =>
+        await queries.GetTransitionsAsync(id, cancellationToken) is { } transitions
+            ? TypedResults.Ok(new TransitionListResponse(transitions))
+            : TypedResults.NotFound();
 }
+
+/// <summary>
+/// The status an opportunity changes to, with the discard reason when it is discarded.
+/// </summary>
+/// <param name="Status">The status to change to: a later one, or Discarded.</param>
+/// <param name="DiscardReason">Required when the status is Discarded, and left out otherwise.</param>
+/// <param name="Version">The version of the opportunity the change was decided on, as the list shows it.</param>
+internal sealed record ChangeStatusRequest(OpportunityStatus? Status, DiscardReason? DiscardReason, int? Version);
+
+/// <summary>
+/// An opportunity's transitions, in the order they happened.
+/// </summary>
+internal sealed record TransitionListResponse(IReadOnlyList<TransitionView> Items);
 
 /// <summary>
 /// The text that replaces an opportunity's notes.

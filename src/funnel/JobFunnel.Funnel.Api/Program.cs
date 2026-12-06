@@ -30,6 +30,7 @@ builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
 builder.Services.AddScoped<RegisterPostingHandler>();
 builder.Services.AddScoped<ReplaceNotesHandler>();
+builder.Services.AddScoped<ChangeStatusHandler>();
 builder.Services.AddFunnelHealthChecks();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {

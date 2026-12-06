@@ -83,6 +83,27 @@ public sealed class Opportunity
     }
 
     /// <summary>
+    /// Changes the Status as the owner asks for it: discards the Opportunity when
+    /// <paramref name="to"/> is <see cref="OpportunityStatus.Discarded"/>, which takes a Discard
+    /// Reason, and otherwise moves it forward, which takes none (Funnel rules 2 and 5).
+    /// </summary>
+    public void ChangeStatus(OpportunityStatus to, DiscardReason? discardReason, DateTimeOffset at, Actor actor)
+    {
+        if (to == OpportunityStatus.Discarded)
+        {
+            Discard(discardReason ?? throw new DomainRuleException("Discarding requires a discard reason."), at, actor);
+            return;
+        }
+
+        if (discardReason is not null)
+        {
+            throw new DomainRuleException("A discard reason is given only when discarding.");
+        }
+
+        MoveForward(to, at, actor);
+    }
+
+    /// <summary>
     /// Moves to a later Status, skipping the ones in between when reality did (Funnel rule 2).
     /// </summary>
     public void MoveForward(OpportunityStatus to, DateTimeOffset at, Actor actor)

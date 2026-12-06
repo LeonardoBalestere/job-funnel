@@ -11,4 +11,10 @@ public interface IOpportunityQueries
     /// The notes on the tenant's Opportunity <paramref name="opportunityId"/>; null when the tenant has no such Opportunity.
     /// </summary>
     Task<OpportunityNotes?> GetNotesAsync(Guid opportunityId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The Transitions of the tenant's Opportunity <paramref name="opportunityId"/>, in the order
+    /// they happened; null when the tenant has no such Opportunity.
+    /// </summary>
+    Task<IReadOnlyList<TransitionView>?> GetTransitionsAsync(Guid opportunityId, CancellationToken cancellationToken);
 }

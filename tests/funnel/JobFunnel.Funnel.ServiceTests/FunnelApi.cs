@@ -15,6 +15,8 @@ internal static class FunnelApi
 
     public static Uri NotesOf(string opportunityId) => new($"/v1/opportunities/{opportunityId}/notes", UriKind.Relative);
 
+    public static Uri TransitionsOf(string opportunityId) => new($"/v1/opportunities/{opportunityId}/transitions", UriKind.Relative);
+
     /// <summary>
     /// The opportunities of the client's tenant.
     /// </summary>
@@ -37,4 +39,38 @@ internal static class FunnelApi
 
     public static async Task<string?> ReadNotesAsync(HttpClient client, string opportunityId) =>
         (string?)(await client.GetFromJsonAsync<JsonObject>(NotesOf(opportunityId), Cancellation))!["notes"];
+
+    /// <summary>
+    /// The opportunity <paramref name="opportunityId"/> as the client's tenant lists it.
+    /// </summary>
+    public static async Task<JsonObject> FindAsync(HttpClient client, string opportunityId) =>
+        (await ListAsync(client)).Single(item => (string?)item!["id"] == opportunityId)!.AsObject();
+
+    /// <summary>
+    /// Asks to change the opportunity's status to <paramref name="status"/>, as the client last
+    /// saw it at <paramref name="version"/>.
+    /// </summary>
+    public static Task<HttpResponseMessage> ChangeStatusAsync(HttpClient client, string opportunityId, string status, int version, string? discardReason = null) =>
+        client.PostAsJsonAsync(
+            TransitionsOf(opportunityId),
+            new JsonObject { ["status"] = status, ["discardReason"] = discardReason, ["version"] = version },
+            Cancellation);
+
+    /// <summary>
+    /// Changes the opportunity's status from the version the list shows, and returns the
+    /// opportunity as the response describes it.
+    /// </summary>
+    public static async Task<JsonObject> ChangeStatusOrFailAsync(HttpClient client, string opportunityId, string status, string? discardReason = null)
+    {
+        var version = (int)(await FindAsync(client, opportunityId))["version"]!;
+        using var response = await ChangeStatusAsync(client, opportunityId, status, version, discardReason);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!;
+    }
+
+    /// <summary>
+    /// The opportunity's transitions, in the order they happened.
+    /// </summary>
+    public static async Task<JsonArray> ReadTransitionsAsync(HttpClient client, string opportunityId) =>
+        (await client.GetFromJsonAsync<JsonObject>(TransitionsOf(opportunityId), Cancellation))!["items"]!.AsArray();
 }

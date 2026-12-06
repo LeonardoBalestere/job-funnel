@@ -22,7 +22,8 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
     private const string ListSql = """
         SELECT o.Id, o.PostingId, o.Status, o.DiscardReason, o.Title, o.Company, o.Url, o.Location,
                o.WorkMode, o.Level, o.International, o.SalaryText, o.Channel, o.Origin, o.FitScore,
-               o.FitReason, o.PublishedAt, o.Terms, o.PostingVersion, o.AppliedAt, o.CreatedAt, o.UpdatedAt
+               o.FitReason, o.PublishedAt, o.Terms, o.PostingVersion, o.AppliedAt, o.CreatedAt, o.UpdatedAt,
+               o.Version
         FROM funnel.Opportunities o
         WHERE (@AnyWorkMode = 1 OR o.WorkMode IN @WorkModes)
           AND (@Search IS NULL
@@ -53,6 +54,18 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
         """;
 
     private const string NotesSql = "SELECT o.Notes FROM funnel.Opportunities o WHERE o.Id = @Id;";
+
+    // The opportunity first, so one with no transitions is told apart from one the tenant does not
+    // have. Transition ids are version 7 GUIDs, ordered by time, but SQL Server orders
+    // uniqueidentifier by its own byte order, so the order is by when they occurred.
+    private const string TransitionsSql = """
+        SELECT COUNT(*) FROM funnel.Opportunities o WHERE o.Id = @Id;
+
+        SELECT t.Id, t.FromStatus, t.ToStatus, t.DiscardReason, t.OccurredAt, t.Actor, t.Voided
+        FROM funnel.Transitions t
+        WHERE t.OpportunityId = @Id
+        ORDER BY t.OccurredAt;
+        """;
 
     public async Task<OpportunityList> ListAsync(OpportunityListQuery query, CancellationToken cancellationToken)
     {
@@ -87,6 +100,19 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
             return notes is null ? null : new OpportunityNotes(notes);
         }, cancellationToken);
 
+    public Task<IReadOnlyList<TransitionView>?> GetTransitionsAsync(Guid opportunityId, CancellationToken cancellationToken) =>
+        OnTenantConnectionAsync<IReadOnlyList<TransitionView>?>(async connection =>
+        {
+            await using var results = await connection.QueryMultipleAsync(
+                new CommandDefinition(TransitionsSql, new { Id = opportunityId }, cancellationToken: cancellationToken));
+            if (await results.ReadSingleAsync<int>() == 0)
+            {
+                return null;
+            }
+
+            return [.. (await results.ReadAsync<TransitionRow>()).Select(row => row.ToView())];
+        }, cancellationToken);
+
     // Runs a query on the context's connection, which opening binds to the current tenant.
     private async Task<T> OnTenantConnectionAsync<T>(Func<DbConnection, Task<T>> query, CancellationToken cancellationToken)
     {
@@ -109,6 +135,27 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
             .Replace("[", @"\[", StringComparison.Ordinal);
 
     private sealed record StatusCountRow(string Status, int Count);
+
+    private sealed record TransitionRow(
+        Guid Id,
+        string FromStatus,
+        string ToStatus,
+        string? DiscardReason,
+        DateTimeOffset OccurredAt,
+        string Actor,
+        bool Voided)
+    {
+        public TransitionView ToView() => new()
+        {
+            Id = Id,
+            FromStatus = Enum.Parse<OpportunityStatus>(FromStatus),
+            ToStatus = Enum.Parse<OpportunityStatus>(ToStatus),
+            DiscardReason = DiscardReason is null ? null : Enum.Parse<DiscardReason>(DiscardReason),
+            OccurredAt = OccurredAt,
+            Actor = Enum.Parse<Actor>(Actor),
+            Voided = Voided,
+        };
+    }
 
     // Dapper's view of a row: enums and the terms arrive as the strings they are stored as.
     private sealed record OpportunityRow(
@@ -133,7 +180,8 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
         int PostingVersion,
         DateTimeOffset? AppliedAt,
         DateTimeOffset CreatedAt,
-        DateTimeOffset UpdatedAt)
+        DateTimeOffset UpdatedAt,
+        int Version)
     {
         public OpportunitySummary ToSummary() => new()
         {
@@ -159,6 +207,7 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
             AppliedAt = AppliedAt,
             CreatedAt = CreatedAt,
             UpdatedAt = UpdatedAt,
+            Version = Version,
         };
     }
 }

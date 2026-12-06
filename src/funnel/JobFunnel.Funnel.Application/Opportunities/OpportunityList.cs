@@ -62,4 +62,10 @@ public sealed record OpportunitySummary
     public required DateTimeOffset CreatedAt { get; init; }
 
     public required DateTimeOffset UpdatedAt { get; init; }
+
+    /// <summary>
+    /// The Opportunity's version, which a change of its Status names so that a change made
+    /// meanwhile is not overwritten.
+    /// </summary>
+    public required int Version { get; init; }
 }
