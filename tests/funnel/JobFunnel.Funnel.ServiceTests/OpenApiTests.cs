@@ -46,4 +46,18 @@ public class OpenApiTests(FunnelService service)
         schemas["RegisterPostingRequest"]!["properties"]!.AsObject().ShouldNotContainKey("postingId");
         schemas["RegisteredOpportunity"]!["properties"]!.AsObject().ShouldContainKey("postingId");
     }
+
+    [Fact]
+    public async Task The_contract_describes_how_a_status_change_can_be_refused()
+    {
+        using var client = service.Factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonObject>("/openapi/v1.json", TestContext.Current.CancellationToken);
+
+        var change = document!["paths"]!["/v1/opportunities/{id}/transitions"]!["post"]!;
+        change["responses"]!.AsObject().Select(r => r.Key).ShouldBe(["200", "400", "404", "409", "422"], ignoreOrder: true);
+        var schemas = document["components"]!["schemas"]!;
+        schemas["OpportunitySummary"]!["properties"]!.AsObject().ShouldContainKey("version");
+        schemas["ChangeStatusRequest"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["status", "discardReason", "version"], ignoreOrder: true);
+    }
 }

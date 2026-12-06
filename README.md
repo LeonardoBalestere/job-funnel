@@ -42,7 +42,7 @@ dotnet run --project src/funnel/JobFunnel.Funnel.Api -- migrate
 dotnet run --project src/funnel/JobFunnel.Funnel.Api
 ```
 
-Funnel answers `/health/live` and `/health/ready` for the Kubernetes probes, and `/health` with the result of every check; readiness includes SQL Server. `GET /v1/opportunities` lists the demonstration tenant's opportunities, and `/openapi/v1.json` is the API's contract. With the owner's token, `POST /v1/opportunities` registers a posting by hand, under the id derived from its normalized link ([Link normalization](./docs/domain-model.md#link-normalization)), and `GET` and `PUT /v1/opportunities/{id}/notes` read and replace an opportunity's notes. The registration endpoint is provisional: phase 2 removes it and manual entry moves to Catalog ([ADR 0002](./docs/adr/0002-catalog-is-the-single-entry-point-for-postings.md)). The contract marks it `x-provisional`, which exempts it from the backward compatibility of `/v1` ([ADR 0011](./docs/adr/0011-web-app-lives-in-the-personal-site.md)). A schema change is a new EF Core migration:
+Funnel answers `/health/live` and `/health/ready` for the Kubernetes probes, and `/health` with the result of every check; readiness includes SQL Server. `GET /v1/opportunities` lists the demonstration tenant's opportunities, and `/openapi/v1.json` is the API's contract. With the owner's token, `POST /v1/opportunities` registers a posting by hand, under the id derived from its normalized link ([Link normalization](./docs/domain-model.md#link-normalization)), and `GET` and `PUT /v1/opportunities/{id}/notes` read and replace an opportunity's notes. `POST /v1/opportunities/{id}/transitions` moves an opportunity to a later status or discards it with a reason, naming the `version` the list showed so that a change made meanwhile answers 409, and `GET /v1/opportunities/{id}/transitions` returns its history in order. The registration endpoint is provisional: phase 2 removes it and manual entry moves to Catalog ([ADR 0002](./docs/adr/0002-catalog-is-the-single-entry-point-for-postings.md)). The contract marks it `x-provisional`, which exempts it from the backward compatibility of `/v1` ([ADR 0011](./docs/adr/0011-web-app-lives-in-the-personal-site.md)). A schema change is a new EF Core migration:
 
 ```sh
 dotnet tool restore
@@ -63,4 +63,4 @@ docker run --rm -p 8080:8080 funnel-api
 
 ## Status
 
-Phase 1 is under way: Funnel is deployed by the pipeline, serves the demonstration tenant's opportunities from SQL Server, and lets the signed-in owner add postings by hand and keep notes on them. See the [roadmap](./docs/roadmap.md).
+Phase 1 is under way: Funnel is deployed by the pipeline, serves the demonstration tenant's opportunities from SQL Server, and lets the signed-in owner add postings by hand, keep notes on them, move them forward and discard them. See the [roadmap](./docs/roadmap.md).
