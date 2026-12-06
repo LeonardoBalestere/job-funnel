@@ -47,6 +47,8 @@ check() {
   else
     echo "FAIL: $description"
     failures=$((failures + 1))
+    # So a check can be followed by `|| cat <output>`, for the log of a failed run.
+    return 1
   fi
 }
 
@@ -58,7 +60,9 @@ cat >"$root/bin/aws-upload" <<'STUB'
 [ "$1 $2" = "s3 cp" ] || exit 1
 key=${4#s3://}
 mkdir -p "/bucket/$(dirname "$key")"
-cp "$3" "/bucket/$key"
+# Readable by anyone, as an object in the bucket is to whoever may read it: SQL Server writes its
+# backups readable by its own user only.
+install -m 0644 "$3" "/bucket/$key"
 STUB
 
 # The AWS CLI on the owner's machine. Run Command runs the command here, with the node's tools.
