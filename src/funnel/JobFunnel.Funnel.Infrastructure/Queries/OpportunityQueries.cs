@@ -57,14 +57,15 @@ internal sealed class OpportunityQueries(FunnelDbContext db) : IOpportunityQueri
 
     // The opportunity first, so one with no transitions is told apart from one the tenant does not
     // have. Transition ids are version 7 GUIDs, ordered by time, but SQL Server orders
-    // uniqueidentifier by its own byte order, so the order is by when they occurred.
+    // uniqueidentifier by its own byte order, so the order is by when they occurred; the id only
+    // makes the order of two at the same instant stable.
     private const string TransitionsSql = """
         SELECT COUNT(*) FROM funnel.Opportunities o WHERE o.Id = @Id;
 
         SELECT t.Id, t.FromStatus, t.ToStatus, t.DiscardReason, t.OccurredAt, t.Actor, t.Voided
         FROM funnel.Transitions t
         WHERE t.OpportunityId = @Id
-        ORDER BY t.OccurredAt;
+        ORDER BY t.OccurredAt, t.Id;
         """;
 
     public async Task<OpportunityList> ListAsync(OpportunityListQuery query, CancellationToken cancellationToken)
