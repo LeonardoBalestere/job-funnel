@@ -92,4 +92,16 @@ public class ChangeStatusTests
         opportunity.AppliedAt.ShouldBe(Later);
         opportunity.Version.ShouldBe(3);
     }
+
+    [Fact]
+    public void A_change_to_an_undefined_status_is_refused()
+    {
+        var opportunity = NewOpportunity();
+        opportunity.ChangeStatus(OpportunityStatus.Discarded, DiscardReason.NotInterested, Later, Actor.Owner);
+
+        Should.Throw<DomainRuleException>(() => opportunity.ChangeStatus((OpportunityStatus)99, discardReason: null, Later.AddDays(1), Actor.Owner));
+        Should.Throw<DomainRuleException>(() => opportunity.ChangeStatus((OpportunityStatus)(-1), discardReason: null, Later.AddDays(1), Actor.Owner));
+        opportunity.Status.ShouldBe(OpportunityStatus.Discarded);
+        opportunity.Transitions.ShouldHaveSingleItem();
+    }
 }

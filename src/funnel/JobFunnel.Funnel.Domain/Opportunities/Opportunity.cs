@@ -90,6 +90,11 @@ public sealed class Opportunity
     /// </summary>
     public void ChangeStatus(OpportunityStatus to, DiscardReason? discardReason, DateTimeOffset at, Actor actor)
     {
+        if (!Enum.IsDefined(to))
+        {
+            throw new DomainRuleException($"{to} is not a status.");
+        }
+
         if (to == OpportunityStatus.Discarded)
         {
             Discard(discardReason ?? throw new DomainRuleException("Discarding requires a discard reason."), at, actor);
@@ -101,7 +106,7 @@ public sealed class Opportunity
             throw new DomainRuleException("A discard reason is given only when discarding.");
         }
 
-        if (Status == OpportunityStatus.Discarded && Enum.IsDefined(to))
+        if (Status == OpportunityStatus.Discarded)
         {
             if (to != StatusBeforeDiscard)
             {
@@ -110,7 +115,7 @@ public sealed class Opportunity
 
             Reopen(at, actor);
         }
-        else if (Enum.IsDefined(to) && to < Status)
+        else if (to < Status)
         {
             Correct(to, at, actor);
         }
