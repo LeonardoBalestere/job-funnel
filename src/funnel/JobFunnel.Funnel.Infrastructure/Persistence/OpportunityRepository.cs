@@ -12,9 +12,11 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence;
 /// </summary>
 internal sealed class OpportunityRepository(FunnelDbContext db) : IOpportunityRepository
 {
+    // Transitions load in the order they occurred, as the history lists them, since a Correction
+    // walks back from the latest one and a reopening returns to where the discard came from.
     public Task<Opportunity?> FindAsync(Guid id, CancellationToken cancellationToken) =>
         db.Opportunities
-            .Include(o => o.Transitions)
+            .Include(o => o.Transitions.OrderBy(t => t.OccurredAt).ThenBy(t => t.Id))
             .SingleOrDefaultAsync(o => o.Id == id, cancellationToken);
 
     public async Task<Guid?> FindIdByPostingAsync(string postingId, CancellationToken cancellationToken) =>

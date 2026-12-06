@@ -6,7 +6,8 @@ namespace JobFunnel.Funnel.ServiceTests;
 
 /// <summary>
 /// The owner moves an opportunity forward, skipping stages when reality did, accepts it or
-/// discards it with a reason, and reads its history of transitions.
+/// discards it with a reason, corrects a wrong click by moving it back, reopens it, and reads its
+/// history of transitions.
 /// </summary>
 public class OpportunityStatusTests(FunnelService service)
 {
@@ -96,7 +97,7 @@ public class OpportunityStatusTests(FunnelService service)
     }
 
     [Fact]
-    public async Task The_application_date_is_set_on_first_reaching_applied_and_never_changes()
+    public async Task The_application_date_is_set_on_first_reaching_applied_and_kept_moving_forward_and_discarding()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
         var opportunity = await FunnelApi.RegisterAsync(client);
@@ -144,20 +145,104 @@ public class OpportunityStatusTests(FunnelService service)
         (await FunnelApi.ReadTransitionsAsync(client, opportunity)).ShouldBeEmpty();
     }
 
-    [Theory]
-    [InlineData("ToApply")]
-    [InlineData("New")]
-    public async Task A_change_to_the_current_or_an_earlier_status_is_refused(string status)
+    [Fact]
+    public async Task A_change_to_the_current_status_is_refused()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
         var opportunity = await FunnelApi.RegisterAsync(client);
         var before = await FunnelApi.FindAsync(client, opportunity);
 
-        using var response = await FunnelApi.ChangeStatusAsync(client, opportunity, status, (int)before["version"]!);
+        using var response = await FunnelApi.ChangeStatusAsync(client, opportunity, "ToApply", (int)before["version"]!);
 
         response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
         response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
         (await FunnelApi.ReadTransitionsAsync(client, opportunity)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Moving_back_is_a_correction_that_voids_the_transitions_it_undoes()
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await FunnelApi.RegisterAsync(client);
+        var applied = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
+        await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Offer");
+
+        var corrected = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
+
+        ((string?)corrected["status"]).ShouldBe("Applied");
+        ((string?)corrected["appliedAt"]).ShouldBe((string?)applied["appliedAt"]);
+        var item = await FunnelApi.FindAsync(client, opportunity);
+        ((string?)item["status"]).ShouldBe("Applied");
+        ((int)item["version"]!).ShouldBe((int)corrected["version"]!);
+        (await FunnelApi.ReadTransitionsAsync(client, opportunity))
+            .Select(t => ((string?)t!["fromStatus"], (string?)t["toStatus"], (bool)t["voided"]!))
+            .ShouldBe(
+            [
+                ("ToApply", "Applied", false),
+                ("Applied", "Offer", true),
+                ("Offer", "Applied", false),
+            ]);
+    }
+
+    [Fact]
+    public async Task A_correction_to_before_applied_clears_the_application_date()
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await FunnelApi.RegisterAsync(client);
+        await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
+
+        var corrected = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "ToApply");
+
+        corrected["appliedAt"].ShouldBeNull();
+        (await FunnelApi.FindAsync(client, opportunity))["appliedAt"].ShouldBeNull();
+        (await FunnelApi.ReadTransitionsAsync(client, opportunity))
+            .Select(t => ((string?)t!["toStatus"], (bool)t["voided"]!))
+            .ShouldBe([("Applied", true), ("ToApply", false)]);
+    }
+
+    [Fact]
+    public async Task Reopening_returns_a_discarded_opportunity_to_its_status_before_and_clears_the_reason()
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await FunnelApi.RegisterAsync(client);
+        await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Interview");
+        await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Discarded", "RejectedByCompany");
+
+        var reopened = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Interview");
+
+        ((string?)reopened["status"]).ShouldBe("Interview");
+        reopened["discardReason"].ShouldBeNull();
+        var item = await FunnelApi.FindAsync(client, opportunity);
+        ((string?)item["status"]).ShouldBe("Interview");
+        item["discardReason"].ShouldBeNull();
+        (await FunnelApi.ReadTransitionsAsync(client, opportunity))
+            .Select(t => ((string?)t!["fromStatus"], (string?)t["toStatus"], (string?)t["discardReason"], (bool)t["voided"]!))
+            .ShouldBe(
+            [
+                ("ToApply", "Interview", null, false),
+                ("Interview", "Discarded", "RejectedByCompany", false),
+                ("Discarded", "Interview", null, false),
+            ]);
+    }
+
+    [Theory]
+    [InlineData("Applied")]
+    [InlineData("Offer")]
+    public async Task A_discarded_opportunity_is_reopened_only_to_its_status_before(string status)
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+        var opportunity = await FunnelApi.RegisterAsync(client);
+        await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Interview");
+        var discarded = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Discarded", "NoResponse");
+
+        using var response = await FunnelApi.ChangeStatusAsync(client, opportunity, status, (int)discarded["version"]!);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+        var item = await FunnelApi.FindAsync(client, opportunity);
+        ((string?)item["status"]).ShouldBe("Discarded");
+        ((string?)item["discardReason"]).ShouldBe("NoResponse");
+        (await FunnelApi.ReadTransitionsAsync(client, opportunity)).Count.ShouldBe(2);
     }
 
     [Fact]
