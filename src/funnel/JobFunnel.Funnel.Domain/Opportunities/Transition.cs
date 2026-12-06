@@ -36,4 +36,6 @@ public sealed class Transition
     /// True when a later Correction undid this Transition.
     /// </summary>
     public bool Voided { get; private set; }
+
+    internal void Void() => Voided = true;
 }

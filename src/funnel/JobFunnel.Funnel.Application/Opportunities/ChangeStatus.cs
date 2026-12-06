@@ -5,7 +5,8 @@ namespace JobFunnel.Funnel.Application.Opportunities;
 
 /// <summary>
 /// The owner changes the Status of one of the current tenant's Opportunities: to a later Status,
-/// or to <see cref="OpportunityStatus.Discarded"/> with a Discard Reason. <paramref name="Version"/>
+/// to <see cref="OpportunityStatus.Discarded"/> with a Discard Reason, back to an earlier Status as
+/// a Correction, or, when discarded, back to the Status it had before to reopen it. <paramref name="Version"/>
 /// is the version of the Opportunity the owner saw, so a change made meanwhile is not overwritten.
 /// </summary>
 public sealed record ChangeStatus(Guid OpportunityId, OpportunityStatus Status, DiscardReason? DiscardReason, int Version);

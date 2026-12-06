@@ -83,12 +83,18 @@ public sealed class Opportunity
     }
 
     /// <summary>
-    /// Changes the Status as the owner asks for it: discards the Opportunity when
+    /// Changes the Status as the owner asks for it, in one gesture: discards the Opportunity when
     /// <paramref name="to"/> is <see cref="OpportunityStatus.Discarded"/>, which takes a Discard
-    /// Reason, and otherwise moves it forward, which takes none (Funnel rules 2 and 5).
+    /// Reason (Funnel rule 5); otherwise, with no reason, reopens a discarded Opportunity (rule 4),
+    /// moves it forward (rule 2) or corrects it back to an earlier Status (rule 3).
     /// </summary>
     public void ChangeStatus(OpportunityStatus to, DiscardReason? discardReason, DateTimeOffset at, Actor actor)
     {
+        if (!Enum.IsDefined(to))
+        {
+            throw new DomainRuleException($"{to} is not a status.");
+        }
+
         if (to == OpportunityStatus.Discarded)
         {
             Discard(discardReason ?? throw new DomainRuleException("Discarding requires a discard reason."), at, actor);
@@ -100,7 +106,23 @@ public sealed class Opportunity
             throw new DomainRuleException("A discard reason is given only when discarding.");
         }
 
-        MoveForward(to, at, actor);
+        if (Status == OpportunityStatus.Discarded)
+        {
+            if (to != StatusBeforeDiscard)
+            {
+                throw new DomainRuleException($"A discarded opportunity is reopened to {StatusBeforeDiscard}, the status it had before.");
+            }
+
+            Reopen(at, actor);
+        }
+        else if (to < Status)
+        {
+            Correct(to, at, actor);
+        }
+        else
+        {
+            MoveForward(to, at, actor);
+        }
     }
 
     /// <summary>
@@ -153,6 +175,61 @@ public sealed class Opportunity
     }
 
     /// <summary>
+    /// Moves back to an earlier Status to fix a wrong click: a Correction. The Transitions it undoes,
+    /// the latest ones that took the Opportunity past <paramref name="to"/>, are voided and stay in
+    /// the history flagged as such (Funnel rule 3). A Correction to a Status before
+    /// <see cref="OpportunityStatus.Applied"/> clears <see cref="AppliedAt"/>, since the Transitions
+    /// that reached it no longer count.
+    /// </summary>
+    public void Correct(OpportunityStatus to, DateTimeOffset at, Actor actor)
+    {
+        if (!Enum.IsDefined(to) || to == OpportunityStatus.Discarded)
+        {
+            throw new DomainRuleException($"{to} is not a status an opportunity is corrected to.");
+        }
+
+        if (Status == OpportunityStatus.Discarded)
+        {
+            throw new DomainRuleException("A discarded opportunity is reopened, not corrected.");
+        }
+
+        if (to >= Status)
+        {
+            throw new DomainRuleException($"{to} is not earlier than {Status}.");
+        }
+
+        foreach (var undone in _transitions.Where(t => !t.Voided).Reverse().TakeWhile(t => StatusAfter(t) > to).ToList())
+        {
+            undone.Void();
+        }
+
+        if (to < OpportunityStatus.Applied)
+        {
+            AppliedAt = null;
+        }
+
+        Record(new Transition(Status, to, discardReason: null, at, actor));
+        Status = to;
+    }
+
+    /// <summary>
+    /// Reopens a discarded Opportunity: it returns to the Status it had before the discard, and
+    /// loses its Discard Reason (Funnel rule 4).
+    /// </summary>
+    public void Reopen(DateTimeOffset at, Actor actor)
+    {
+        if (Status != OpportunityStatus.Discarded)
+        {
+            throw new DomainRuleException("Only a discarded opportunity is reopened.");
+        }
+
+        var to = StatusBeforeDiscard;
+        Record(new Transition(Status, to, discardReason: null, at, actor));
+        Status = to;
+        DiscardReason = null;
+    }
+
+    /// <summary>
     /// Replaces the owner's notes with <paramref name="notes"/>; an empty text clears them. Editing
     /// notes is not a Transition, so it does not restart the Follow-up Period (Funnel rule 6).
     /// </summary>
@@ -162,6 +239,15 @@ public sealed class Opportunity
         Notes = notes;
         MarkChanged(at);
     }
+
+    // The discard is the latest Transition of a discarded Opportunity: a Correction never reaches
+    // one, since a discarded Opportunity is reopened before it is corrected.
+    private OpportunityStatus StatusBeforeDiscard => _transitions[^1].FromStatus;
+
+    // Where the Opportunity stood in the funnel after the Transition; a discarded one stays where
+    // it was discarded from.
+    private static OpportunityStatus StatusAfter(Transition transition) =>
+        transition.ToStatus == OpportunityStatus.Discarded ? transition.FromStatus : transition.ToStatus;
 
     private void Record(Transition transition)
     {

@@ -37,12 +37,15 @@ internal static class OpportunityEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .WithDescription(
                 "Moves the opportunity to any later status, skipping the ones in between when reality did, or " +
-                "discards it. Discarded requires a discard reason, and no other status takes one. The request names " +
-                "the version of the opportunity the change was decided on, as the list shows it; when the " +
-                "opportunity changed since, nothing changes and the answer is 409. A change the funnel's rules do not " +
-                "allow, such as one to the current or an earlier status, or one to a discarded opportunity, answers " +
-                "422. The application date is set the first time the opportunity reaches Applied or a later status " +
-                "and never changes afterwards.");
+                "discards it. Discarded requires a discard reason, and no other status takes one. Moving to an " +
+                "earlier status is a correction: the transitions it undoes stay in the history, marked as voided. A " +
+                "discarded opportunity is reopened by changing it to the status it had before the discard, which " +
+                "clears its discard reason. The request names the version of the opportunity the change was " +
+                "decided on, as the list shows it; when the opportunity changed since, nothing changes and the " +
+                "answer is 409. A change the funnel's rules do not allow, such as one to the current status, or one " +
+                "from a discarded opportunity to any status but the one it had before, answers 422. The " +
+                "application date is set the first time the opportunity reaches Applied or a later status, and is " +
+                "cleared only by a correction to a status before Applied.");
 
         opportunities.MapGet("/{id:guid}/transitions", GetTransitionsAsync)
             .WithName("GetOpportunityTransitions")
@@ -193,7 +196,7 @@ internal static class OpportunityEndpoints
 /// <summary>
 /// The status an opportunity changes to, with the discard reason when it is discarded.
 /// </summary>
-/// <param name="Status">The status to change to: a later one, or Discarded.</param>
+/// <param name="Status">The status to change to: a later one, Discarded, an earlier one to correct a wrong change, or the status before the discard to reopen a discarded opportunity.</param>
 /// <param name="DiscardReason">Required when the status is Discarded, and left out otherwise.</param>
 /// <param name="Version">The version of the opportunity the change was decided on, as the list shows it.</param>
 internal sealed record ChangeStatusRequest(OpportunityStatus? Status, DiscardReason? DiscardReason, int? Version);

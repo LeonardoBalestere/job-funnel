@@ -126,7 +126,7 @@ Aggregate root.
 | `status` | enum | `New`, `ToApply`, `Applied`, `Interview`, `Offer`, `Accepted`, `Discarded` |
 | `discardReason` | enum | Set if and only if the status is `Discarded` |
 | `notes` | string | Edited only by the owner |
-| `appliedAt` | date-time | Set the first time the opportunity reaches `Applied` or a later status |
+| `appliedAt` | date-time | Set the first time the opportunity reaches `Applied` or a later status. A correction to a status before `Applied` clears it, and the next time the opportunity reaches `Applied` or later sets it again |
 | `lastFollowUpAt` | date-time | Set when the owner records a follow-up |
 | `createdAt`, `updatedAt` | date-time | |
 | `version` | integer | Concurrency control; carried by events |
@@ -164,8 +164,8 @@ One per tenant.
 
 1. An opportunity is created only by consuming `PostingCataloged`. It starts as `New` when the posting's origin is automatic and as `ToApply` when it is manual.
 2. Moving forward may skip statuses. Skipped statuses count as reached.
-3. Moving to an earlier status is a correction: the transitions it undoes are voided and leave the metrics.
-4. Reopening a discarded opportunity returns it to the status it had before the discard.
+3. Moving to an earlier status is a correction: the transitions it undoes are voided and leave the metrics. They are the latest transitions that left the opportunity past that status, a discard counting as leaving it at the status it was discarded from; voided transitions stay in the history. A discarded opportunity is reopened, not corrected.
+4. Reopening a discarded opportunity returns it to the status it had before the discard and clears the discard reason. The discard is not voided.
 5. Discarding requires a reason.
 6. An opportunity is due for a follow-up when its status is `Applied` or `Interview` and `followUpDays` have passed since the later of entering that status and the last follow-up. Editing notes does not restart the period.
 7. The system discards an opportunity with reason `NoResponse` after `noResponseDays` in `Applied` without a transition. The owner can reopen it.
