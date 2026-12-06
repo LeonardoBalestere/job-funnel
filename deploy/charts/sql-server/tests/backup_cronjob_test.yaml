@@ -99,6 +99,13 @@ tests:
           path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
           content: { name: data, mountPath: /var/opt/mssql/backup, subPath: backup }
 
+  - it: lets the backup step name the backup on SQL Server's volume once it is verified
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].volumeMounts
+          content: { name: data, mountPath: /var/opt/mssql }
+
   - it: reaches the node's role through the host's network, the only way past the metadata hop limit
     template: templates/backup-cronjob.yaml
     asserts:

@@ -16,7 +16,7 @@ The `Funnel` database, by the `sql-server-backup` CronJob in the `job-funnel` na
 
 - The first run of each UTC day takes a **full backup**; every other run takes a **log backup**, so at most an hour of changes is at risk. A full backup is also taken whenever the log chain has not started (a new database) or the database was restored since its last full backup.
 - Each run first makes sure the database uses the **full recovery model**, without which there are no log backups. A database in another model is switched and gets a full backup.
-- Every backup is written with checksums and read back (`RESTORE VERIFYONLY`) before it is uploaded.
+- Every backup is written with checksums and read back (`RESTORE VERIFYONLY`) before it is uploaded. Until then its file ends in `.unverified`, which the upload does not take, so a backup that failed verification or was cut short never reaches the bucket. The next run removes it and takes a full backup, since the log backups after a discarded one could not be restored.
 
 The bucket is `job-funnel-backups-<account id>` (`terraform output -raw backup_bucket` in `infra/base`). Keys are `Funnel/full/<UTC time>.bak` and `Funnel/log/<UTC time>.trn`, such as `Funnel/log/20261206T140500Z.trn`. The bucket blocks all public access, refuses requests without TLS, is encrypted with S3-managed keys and versioned. Backups expire after `backup_retention_days` (35 by default); a version overwritten or expired is removed a week later.
 
@@ -26,7 +26,7 @@ The node's role may only **put** objects into the bucket: it cannot read, list o
 
 The job's pod has two steps, so each runs from an image that has its tool:
 
-1. `backup`, from SQL Server's image: connects to `sql-server:1433` as `sa` and writes the backup to `backup/` on SQL Server's own volume, named `Funnel.<full|log>.<UTC time>.<bak|trn>`.
+1. `backup`, from SQL Server's image: connects to `sql-server:1433` as `sa` and writes the backup to `backup/` on SQL Server's own volume, which it mounts, and names it `Funnel.<full|log>.<UTC time>.<bak|trn>` once it is verified.
 2. `upload`, from the AWS CLI's image: mounts that directory, uploads every backup in it, oldest first, and removes each once uploaded. A backup whose upload failed stays there and goes with the next run.
 
 Pods cannot reach the instance's metadata, where the node's role is: its hop limit is one. The job's pod runs in the node's network instead, which is what gives the upload the role's credentials. It is the only pod that does; Trivy's finding on it is accepted in [`.trivyignore.yaml`](./.trivyignore.yaml).
@@ -121,7 +121,7 @@ dotnet build --configuration Release
 deploy/restore/tests/backup_restore_test.sh
 ```
 
-The chart's tests cover the CronJob, and [`charts/sql-server/files/tests/upload_test.sh`](./charts/sql-server/files/tests/upload_test.sh) the upload.
+The chart's tests cover the CronJob, and [`backup_test.sh`](./charts/sql-server/files/tests/backup_test.sh) and [`upload_test.sh`](./charts/sql-server/files/tests/upload_test.sh), in `charts/sql-server/files/tests/`, cover the two steps against stand-ins, a backup that fails verification included.
 
 ## Restore checks
 

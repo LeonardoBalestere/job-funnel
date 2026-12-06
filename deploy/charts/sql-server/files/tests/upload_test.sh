@@ -62,10 +62,14 @@ root=$(mktemp -d)
 make_stubs "$root"
 echo full >"$root/backup/My.Db.full.20261206T000500Z.bak"
 echo other >"$root/backup/restore-check"
+echo damaged >"$root/backup/Funnel.log.20261206T010500Z.trn.unverified"
 run_upload "$root"
 check "the database name is everything before the kind" \
   test -f "$root/bucket/job-funnel-backups-111122223333/My.Db/full/20261206T000500Z.bak"
 check "anything else in the directory is left alone" test -f "$root/backup/restore-check"
+check "a backup not yet verified is not uploaded" \
+  bash -c "! grep -q unverified '$root/calls'"
+check "and is left for the backup step to discard" test -f "$root/backup/Funnel.log.20261206T010500Z.trn.unverified"
 rm -rf "$root"
 
 # --- An upload that fails -----------------------------------------------------------------------

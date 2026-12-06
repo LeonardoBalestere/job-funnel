@@ -110,6 +110,7 @@ STUB
 cat >"$root/backup-job" <<STUB
 #!/bin/bash
 docker run --rm --network "$name" --user 10001:10001 -v "$FILES:/scripts:ro" \\
+  -v "$root/volume-backup:/var/opt/mssql/backup" \\
   -e SQL_SERVER_HOST="$name" -e DATABASE="\${DATABASE:-Funnel}" -e BACKUP_DIRECTORY=/var/opt/mssql/backup \\
   -e SQLCMDPASSWORD='$PASSWORD' "$IMAGE" /bin/bash /scripts/backup.sh || exit 1
 docker run --rm --user 10001:10001 -v "$FILES:/scripts:ro" -v "$root/bin/aws-upload:/stub/aws:ro" \\
@@ -268,6 +269,18 @@ check "a restore with a log backup missing from the chain fails" test $? -ne 0
 check "and SQL Server says why" grep -qF "too recent to apply" "$root/node-output"
 check "and the incomplete copy is never brought online" \
   test "$(sql -Q "SET NOCOUNT ON; SELECT state_desc FROM sys.databases WHERE name = N'Funnel_RestoreCheck'" </dev/null)" = RESTORING
+
+# --- A backup an earlier run left unverified ---------------------------------------------------
+# As after a run whose backup failed verification, or was cut short by an interruption.
+full_backups=$(find "$root/bucket/$BUCKET/Funnel/full" -name '*.bak' | wc -l)
+echo damaged >"$root/volume-backup/Funnel.log.20261206T235800Z.trn.unverified"
+"$root/backup-job" >"$root/job-log" 2>&1
+check "a run that finds an unverified backup succeeds" test $? -eq 0 || cat "$root/job-log"
+check "the unverified backup is never uploaded" \
+  test -z "$(find "$root/bucket/$BUCKET" -name '20261206T235800Z*')"
+check "and is discarded" test -z "$(ls -A "$root/volume-backup")"
+check "and the run takes a full backup, which does not depend on it" \
+  test "$(find "$root/bucket/$BUCKET/Funnel/full" -name '*.bak' | wc -l)" -eq "$((full_backups + 1))"
 
 echo
 echo "The restore check's output on the node:"

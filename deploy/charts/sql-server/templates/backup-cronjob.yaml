@@ -84,6 +84,11 @@ spec:
                   readOnly: true
                 - name: tmp
                   mountPath: /tmp
+                # SQL Server's volume, at SQL Server's own path: the script gives the backup its
+                # name once SQL Server has verified it. The whole volume, since the backup
+                # directory does not exist before SQL Server writes the first backup.
+                - name: data
+                  mountPath: /var/opt/mssql
           containers:
             - name: upload
               image: "{{ .Values.backup.uploadImage.repository }}:{{ .Values.backup.uploadImage.tag }}"

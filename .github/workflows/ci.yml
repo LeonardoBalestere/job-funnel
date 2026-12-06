@@ -208,6 +208,7 @@ jobs:
         run: |
           deploy/node/tests/deploy_test.sh
           deploy/pipeline/tests/deploy_test.sh
+          deploy/charts/sql-server/files/tests/backup_test.sh
           deploy/charts/sql-server/files/tests/upload_test.sh
 
   # Builds and scans the Funnel image on every run. On main, once every other check has passed, it
