@@ -44,16 +44,16 @@ public class TenantIsolationTests(FunnelService service)
     [Fact]
     public async Task A_posting_another_tenant_registered_still_enters_this_tenants_funnel()
     {
-        var postingId = Opportunities.NewPostingId();
+        var link = Postings.NewLink();
         using var other = service.SignedInAs(Opportunities.NewTenant());
-        var othersOpportunity = await FunnelApi.RegisterAsync(other, Postings.Manual(postingId));
+        var othersOpportunity = await FunnelApi.RegisterAsync(other, Postings.Manual(link));
         using var client = service.SignedInAs(Opportunities.NewTenant());
 
         // RegisterAsync asserts the posting was created, not found already registered.
-        var opportunity = await FunnelApi.RegisterAsync(client, Postings.Manual(postingId));
+        var opportunity = await FunnelApi.RegisterAsync(client, Postings.Manual(link));
 
         opportunity.ShouldNotBe(othersOpportunity);
-        (await FunnelApi.ListAsync(client)).Select(item => (string?)item!["postingId"]).ShouldBe([postingId]);
+        (await FunnelApi.ListAsync(client)).Select(item => (string?)item!["url"]).ShouldBe([link]);
     }
 
     [Fact]

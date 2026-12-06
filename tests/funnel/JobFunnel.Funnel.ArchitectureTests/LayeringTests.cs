@@ -9,6 +9,8 @@ public class LayeringTests
     private const string ApplicationNamespace = "JobFunnel.Funnel.Application";
     private const string InfrastructureNamespace = "JobFunnel.Funnel.Infrastructure";
     private const string ApiNamespace = "JobFunnel.Funnel.Api";
+    private const string PostingsNamespace = "JobFunnel.Funnel.Domain.Postings";
+    private const string CoverageTrackerNamespace = "Coverlet.Core.Instrumentation.Tracker";
 
     private static readonly Assembly DomainAssembly = typeof(Domain.AssemblyReference).Assembly;
     private static readonly Assembly ApplicationAssembly = typeof(Application.AssemblyReference).Assembly;
@@ -59,6 +61,22 @@ public class LayeringTests
         var result = Types.InAssembly(InfrastructureAssembly)
             .ShouldNot()
             .HaveDependencyOn(ApiNamespace)
+            .GetResult();
+
+        result.IsSuccessful.ShouldBeTrue(Describe(result));
+    }
+
+    // Catalog's link normalization lives in Funnel's domain until phase 2 moves it, unchanged, into
+    // Catalog. A coverage run writes calls to Coverlet's tracker into every instrumented method, so
+    // the tracker is the one dependency allowed besides the BCL.
+    [Fact]
+    public void Link_normalization_depends_on_nothing_in_Funnel()
+    {
+        var result = Types.InAssembly(DomainAssembly)
+            .That()
+            .ResideInNamespace(PostingsNamespace)
+            .Should()
+            .OnlyHaveDependenciesOn("System", PostingsNamespace, CoverageTrackerNamespace)
             .GetResult();
 
         result.IsSuccessful.ShouldBeTrue(Describe(result));

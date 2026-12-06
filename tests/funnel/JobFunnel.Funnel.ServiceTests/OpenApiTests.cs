@@ -30,4 +30,20 @@ public class OpenApiTests(FunnelService service)
         ((string?)register["summary"]).ShouldStartWith("Provisional:");
         register["requestBody"]!["content"]!["application/json"].ShouldNotBeNull();
     }
+
+    [Fact]
+    public async Task The_contract_describes_how_the_posting_id_is_derived_from_the_link()
+    {
+        using var client = service.Factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonObject>("/openapi/v1.json", TestContext.Current.CancellationToken);
+
+        var register = document!["paths"]!["/v1/opportunities"]!["post"]!;
+        var description = register["description"]!.GetValue<string>();
+        description.ShouldContain("SHA-1");
+        description.ShouldContain("docs/domain-model.md#link-normalization");
+        var schemas = document["components"]!["schemas"]!;
+        schemas["RegisterPostingRequest"]!["properties"]!.AsObject().ShouldNotContainKey("postingId");
+        schemas["RegisteredOpportunity"]!["properties"]!.AsObject().ShouldContainKey("postingId");
+    }
 }

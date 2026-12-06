@@ -112,6 +112,7 @@ public class SignInTests(FunnelService service)
         using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
-        (await PostingIdsAsync(client)).ShouldContain((string?)posting["postingId"]);
+        var registered = await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
+        (await PostingIdsAsync(client)).ShouldContain((string?)registered!["postingId"]);
     }
 }

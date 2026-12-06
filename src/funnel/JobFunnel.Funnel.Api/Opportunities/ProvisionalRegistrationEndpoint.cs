@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using JobFunnel.Funnel.Application.Opportunities;
 using JobFunnel.Funnel.Domain.Opportunities;
+using JobFunnel.Funnel.Domain.Postings;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.OpenApi;
 
@@ -18,6 +19,10 @@ namespace JobFunnel.Funnel.Api.Opportunities;
 /// </remarks>
 internal static class ProvisionalRegistrationEndpoint
 {
+    // The one statement of the rules, which NormalizedLink's unit tests check row for row.
+    private const string LinkNormalizationRules =
+        "https://github.com/LeonardoBalestere/job-funnel/blob/main/docs/domain-model.md#link-normalization";
+
     public static IEndpointRouteBuilder MapProvisionalRegistrationEndpoint(this IEndpointRouteBuilder v1)
     {
         v1.MapPost("/opportunities", RegisterAsync)
@@ -27,10 +32,14 @@ internal static class ProvisionalRegistrationEndpoint
             .WithDescription(
                 "Provisional until postings are cataloged: a later release removes this operation from v1, as an " +
                 "exception to the API's backward compatibility, and postings are added through the catalog instead. " +
-                "The posting id is the first 16 hexadecimal characters, in lowercase, of the SHA-1 of the posting's " +
-                "normalized link. A posting added by hand (origin Manual) has no fit assessment and enters the funnel as " +
-                "ToApply; one found automatically enters as New. Registering a posting the funnel already has " +
-                "changes nothing and answers 200 with the opportunity it already has.")
+                "The posting id is derived from the link, which is normalized first: among other rules it becomes https " +
+                "and loses its default port, its fragment and known tracking parameters, and its other query parameters " +
+                "are sorted by name. The id is the first 16 hexadecimal characters, in lowercase, of the SHA-1 of the " +
+                "normalized link encoded as UTF-8, and the opportunity keeps the normalized link, so links that " +
+                "normalize alike are the same posting. The rules, with examples: " + LinkNormalizationRules + ". " +
+                "A posting added by hand (origin Manual) has no fit assessment and enters the funnel as ToApply; one found automatically " +
+                "enters as New. Registering a posting the funnel already has changes nothing and answers 200 with the " +
+                "opportunity it already has.")
             .AddOpenApiOperationTransformer((operation, _, _) =>
             {
                 // For tooling and reviewers; client generators usually ignore extensions, so the summary says it too.
@@ -55,8 +64,9 @@ internal static class ProvisionalRegistrationEndpoint
             return TypedResults.ValidationProblem(errors);
         }
 
-        var registration = await handler.HandleAsync(posting.ToCommand(), cancellationToken);
-        var registered = new RegisteredOpportunity(registration.OpportunityId);
+        var command = posting.ToCommand();
+        var registration = await handler.HandleAsync(command, cancellationToken);
+        var registered = new RegisteredOpportunity(registration.OpportunityId, command.PostingId);
         return registration.AlreadyRegistered
             ? TypedResults.Ok(registered)
             : TypedResults.Created((string?)null, registered);
@@ -64,29 +74,23 @@ internal static class ProvisionalRegistrationEndpoint
 }
 
 /// <summary>
-/// The Opportunity a registered posting has.
+/// The Opportunity a registered posting has, and the posting's id, derived from its link.
 /// </summary>
-internal sealed record RegisteredOpportunity(Guid Id);
+internal sealed record RegisteredOpportunity(Guid Id, string PostingId);
 
 /// <summary>
 /// A Job Posting to register, with the fields its Posting Snapshot copies. Optional text left out
-/// or null is empty.
+/// or null is empty. The posting's id is not among them: it is derived from the link.
 /// </summary>
 internal sealed class RegisterPostingRequest
 {
-    private const int PostingIdLength = 16;
-
-    /// <summary>
-    /// The first 16 hexadecimal characters, in lowercase, of the SHA-1 of the posting's normalized link.
-    /// </summary>
-    public required string PostingId { get; init; }
-
     public required string Title { get; init; }
 
     public required string Company { get; init; }
 
     /// <summary>
-    /// An absolute http or https link to the original posting.
+    /// An absolute http or https link to the original posting. The posting's id is derived from it,
+    /// once normalized, and the Posting Snapshot keeps it normalized.
     /// </summary>
     public required Uri Url { get; init; }
 
@@ -134,13 +138,6 @@ internal sealed class RegisterPostingRequest
     {
         var errors = new Dictionary<string, string[]>();
 
-        // The domain's id of a Job Posting: the first 16 hexadecimal characters of the SHA-1 of its
-        // normalized link. Keeping to it lets Catalog take these postings over in phase 2.
-        if (PostingId is not { Length: PostingIdLength } || !PostingId.All(char.IsAsciiHexDigitLower))
-        {
-            errors["postingId"] = [$"{PostingIdLength} lowercase hexadecimal characters."];
-        }
-
         ValidateText(errors, "title", Title, PostingSnapshot.MaxTitleLength, required: true);
         ValidateText(errors, "company", Company, PostingSnapshot.MaxCompanyLength, required: true);
         ValidateText(errors, "location", Location, PostingSnapshot.MaxLocationLength);
@@ -149,14 +146,15 @@ internal sealed class RegisterPostingRequest
         ValidateText(errors, "channel", Channel, PostingSnapshot.MaxChannelLength);
         ValidateText(errors, "fitReason", FitReason, PostingSnapshot.MaxFitReasonLength);
 
-        // Stored as Uri.ToString(), so that is the length the column limits.
-        if (Url is not { IsAbsoluteUri: true } || (Url.Scheme != Uri.UriSchemeHttp && Url.Scheme != Uri.UriSchemeHttps))
+        // The column holds the normalized link, which can be longer: an http link gains a character
+        // as https, and a host in Unicode grows in Punycode.
+        if (!NormalizedLink.TryOf(Url, out var link))
         {
             errors["url"] = ["An absolute http or https link is required."];
         }
-        else if (Url.ToString().Length > PostingSnapshot.MaxUrlLength)
+        else if (link.Value.Length > PostingSnapshot.MaxUrlLength)
         {
-            errors["url"] = [$"At most {PostingSnapshot.MaxUrlLength} characters."];
+            errors["url"] = [$"At most {PostingSnapshot.MaxUrlLength} characters once normalized."];
         }
 
         // Binding accepts any number for an enum; only the named values are valid.
@@ -201,11 +199,20 @@ internal sealed class RegisterPostingRequest
         return errors;
     }
 
-    public RegisterPosting ToCommand() => new(PostingId, new PostingSnapshot
+    /// <summary>
+    /// The command that registers this posting, under the id derived from its normalized link.
+    /// </summary>
+    public RegisterPosting ToCommand()
+    {
+        var link = NormalizedLink.Of(Url);
+        return new RegisterPosting(link.PostingId, ToSnapshot(new Uri(link.Value)));
+    }
+
+    private PostingSnapshot ToSnapshot(Uri normalizedLink) => new()
     {
         Title = Title,
         Company = Company,
-        Url = Url,
+        Url = normalizedLink,
         Location = Location ?? "",
         WorkMode = WorkMode,
         Level = Level ?? "",
@@ -218,7 +225,7 @@ internal sealed class RegisterPostingRequest
         PublishedAt = PublishedAt,
         Terms = Terms ?? [],
         PostingVersion = PostingVersion,
-    });
+    };
 
     private static void ValidateText(Dictionary<string, string[]> errors, string field, string? value, int maxLength, bool required = false)
     {

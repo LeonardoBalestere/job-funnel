@@ -40,7 +40,10 @@ internal sealed class OpportunityConfiguration : IEntityTypeConfiguration<Opport
         {
             snapshot.Property(s => s.Title).HasColumnName("Title").HasMaxLength(PostingSnapshot.MaxTitleLength);
             snapshot.Property(s => s.Company).HasColumnName("Company").HasMaxLength(PostingSnapshot.MaxCompanyLength);
-            snapshot.Property(s => s.Url).HasColumnName("Url").HasMaxLength(PostingSnapshot.MaxUrlLength);
+            // As Uri.AbsoluteUri writes it, percent-encoded, which keeps a normalized link exactly as it
+            // was normalized; EF Core's default, Uri.ToString(), would decode it.
+            snapshot.Property(s => s.Url).HasColumnName("Url").HasMaxLength(PostingSnapshot.MaxUrlLength)
+                .HasConversion(url => url.AbsoluteUri, value => new Uri(value));
             snapshot.Property(s => s.Location).HasColumnName("Location").HasMaxLength(PostingSnapshot.MaxLocationLength);
             snapshot.Property(s => s.WorkMode).HasColumnName("WorkMode").HasConversion<string>().HasMaxLength(16);
             snapshot.Property(s => s.Level).HasColumnName("Level").HasMaxLength(PostingSnapshot.MaxLevelLength);

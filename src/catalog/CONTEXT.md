@@ -10,6 +10,9 @@ Everything known about what companies published. Catalog is the single way a job
 What a company published about an open position: its text, requirements and link. It exists whether or not the owner is interested in it.
 _Avoid_: Vacancy, job, opening, opportunity
 
+**Normalized Link**:
+A Job Posting's link without what does not tell postings apart, such as tracking parameters and the fragment. The posting's id is derived from it.
+
 **Alias**:
 An additional id that resolves to a Job Posting, left behind by a merge or by a change in how ids are derived.
 
