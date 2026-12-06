@@ -61,6 +61,17 @@ variable "ecr_credential_provider" {
   }
 }
 
+variable "backup_retention_days" {
+  description = "How many days SQL Server's backups are kept in the backup bucket before they expire."
+  type        = number
+  default     = 35
+
+  validation {
+    condition     = var.backup_retention_days >= 2
+    error_message = "Keep backups at least two days, so a full backup and the log backups after it always remain."
+  }
+}
+
 variable "hosted_zone_name" {
   description = "Name of the existing Route 53 public hosted zone of the owner's domain, such as example.com."
   type        = string

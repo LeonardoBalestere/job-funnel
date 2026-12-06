@@ -106,3 +106,9 @@ mock_resource "aws_cognito_user" {
     sub = "0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0"
   }
 }
+
+mock_resource "aws_s3_bucket" {
+  defaults = {
+    arn = "arn:aws:s3:::job-funnel-backups-111122223333"
+  }
+}

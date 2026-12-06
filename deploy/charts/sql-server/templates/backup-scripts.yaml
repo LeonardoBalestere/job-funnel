@@ -1,0 +1,15 @@
+{{- if .Values.backup.enabled -}}
+# The backup job's scripts, read afresh by every run.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sql-server.fullname" . }}-backup-scripts
+  labels:
+    {{- include "sql-server.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+data:
+  backup.sh: |
+    {{- .Files.Get "files/backup.sh" | nindent 4 }}
+  upload.sh: |
+    {{- .Files.Get "files/upload.sh" | nindent 4 }}
+{{- end }}

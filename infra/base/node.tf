@@ -252,6 +252,15 @@ resource "aws_iam_role_policy" "node" {
           "${local.ssm_parameter_arn_prefix}/${var.name}/*",
         ]
       },
+      {
+        # The backup job uploads SQL Server's backups with the node's role (deploy/backups.md).
+        # Put only: a compromised node cannot read, list, delete or expire a backup, and a key it
+        # overwrites keeps its previous version.
+        Sid      = "WriteTheBackups"
+        Effect   = "Allow"
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.backups.arn}/*"
+      },
     ]
   })
 }
