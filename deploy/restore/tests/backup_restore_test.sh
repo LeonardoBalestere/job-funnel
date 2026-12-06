@@ -239,6 +239,15 @@ check "the demonstration's data comes back too" test "$(count "$DEMONSTRATION" O
 check "the first backup after a restore is a full backup, starting a new chain" \
   test "$(find "$root/bucket/$BUCKET/Funnel/full" -name '*.bak' | wc -l)" -eq 2
 
+# --- A full backup with no log backup after it yet ----------------------------------------------
+# As in the hour after each day's full backup: every log backup in the bucket is older than it.
+PATH="$root/bin:/usr/bin:/bin" AWS_REGION=us-east-1 BACKUP_BUCKET=$BUCKET "$RESTORE" replace >"$root/output" 2>&1
+status=$?
+check "Funnel can be restored from the latest full backup alone" test "$status" -eq 0 || cat "$root/output" "$root/node-output"
+check "without the older log backups" grep -qF "from a full backup and 0 log backups" "$root/node-output"
+check "to the state of that backup" \
+  test "$(count "$OWNER" Opportunities)" -eq "$owner_opportunities_at_second_backup"
+
 # --- A backup that cannot be downloaded ---------------------------------------------------------
 PATH="$root/node-bin:/usr/bin:/bin" ACTION=restore DATABASE=Funnel TARGET=Funnel_Partial CHECK=false \
   BACKUP_URLS="$urls"$'\nfile:///nonexistent/Funnel/log/20261206T235900Z.trn' "$NODE_RESTORE" >"$root/output" 2>&1 </dev/null

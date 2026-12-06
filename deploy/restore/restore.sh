@@ -82,7 +82,11 @@ select_backups() {
   for key in "${logs[@]}"; do
     stamp=${key##*/}
     stamp=${stamp%.trn}
-    [[ "$stamp" > "$full_stamp" ]] && echo "$key"
+    # An if, not &&: an older log backup listed last must not end the loop, and so the script, in
+    # failure.
+    if [[ "$stamp" > "$full_stamp" ]]; then
+      echo "$key"
+    fi
   done | sort
 }
 
