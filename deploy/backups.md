@@ -128,4 +128,4 @@ The chart's tests cover the CronJob, and [`backup_test.sh`](./charts/sql-server/
 | Date | Where | Restored | Result |
 |---|---|---|---|
 | 2026-12-06 | SQL Server 2025 Express in Docker, the backup and restore test | A full backup and 2 log backups, with the owner's and the demonstration's tenants | `funnel.Opportunities` 19 rows and `funnel.Transitions` 27 rows, 0 differ: matches |
-| | The permanent environment, `restore.sh check` | | Pending: the owner runs it once the backups are live |
+| 2026-12-08 | The permanent environment, `restore.sh check` | A full backup taken by the check, with no log backup after it yet | `funnel.Opportunities` 16 rows and `funnel.Transitions` 24 rows, 0 differ: matches |
