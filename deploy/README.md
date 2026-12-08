@@ -11,6 +11,7 @@ A merge to `main` puts the Funnel API live on the single-node k3s cluster of [AD
 | [`pipeline/deploy.sh`](./pipeline/deploy.sh) | Runs in the pipeline: sends the deployment to the node and waits for it |
 | [`node/deploy.sh`](./node/deploy.sh) | Runs on the node: installs Helm, deploys cert-manager, the platform and SQL Server, copies the secrets, deploys the service |
 | [`restore/restore.sh`](./restore/restore.sh), [`node/restore.sh`](./node/restore.sh) | Restore SQL Server's database from its backups; see [`backups.md`](./backups.md) |
+| [`recovery/recovery.sh`](./recovery/recovery.sh), [`node/recovery.sh`](./node/recovery.sh) | The recovery drill, which interrupts the node on purpose, and the measurement of its memory; see [`recovery.md`](./recovery.md) |
 
 The image is built from [`src/funnel/JobFunnel.Funnel.Api/Dockerfile`](../src/funnel/JobFunnel.Funnel.Api/Dockerfile): a chiseled ASP.NET runtime, with no shell, running as a non-root user.
 
@@ -97,7 +98,7 @@ Every merge to `main` then deploys. The first deployment takes longer: it instal
 
 ## Checks
 
-The `Helm charts and deployment scripts` job runs on every pull request, over the three charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
+The `Helm charts and deployment scripts` job runs on every pull request, over the three charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts, of the recovery drill and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
 
 ```sh
 helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server
@@ -109,6 +110,10 @@ deploy/node/tests/deploy_test.sh
 
 ```sh
 deploy/pipeline/tests/deploy_test.sh
+```
+
+```sh
+deploy/recovery/tests/recovery_test.sh
 ```
 
 ## Pinned versions

@@ -202,12 +202,14 @@ jobs:
         run: >
           shellcheck deploy/node/*.sh deploy/node/tests/*.sh deploy/pipeline/*.sh deploy/pipeline/tests/*.sh
           deploy/restore/*.sh deploy/restore/tests/*.sh
+          deploy/recovery/*.sh deploy/recovery/tests/*.sh
           deploy/charts/sql-server/files/*.sh deploy/charts/sql-server/files/tests/*.sh
 
       - name: Test the scripts
         run: |
           deploy/node/tests/deploy_test.sh
           deploy/pipeline/tests/deploy_test.sh
+          deploy/recovery/tests/recovery_test.sh
           deploy/charts/sql-server/files/tests/backup_test.sh
           deploy/charts/sql-server/files/tests/upload_test.sh
 
