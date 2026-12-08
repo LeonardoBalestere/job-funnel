@@ -1,0 +1,157 @@
+suite: backup cronjob
+templates:
+  - templates/backup-cronjob.yaml
+  - templates/backup-scripts.yaml
+set:
+  secrets.name: sql-server-parameters
+  backup.region: us-east-1
+release:
+  name: sql-server
+  namespace: job-funnel
+tests:
+  - it: runs every hour, one backup at a time, never two at once
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.schedule
+          value: "5 * * * *"
+      - equal:
+          path: spec.timeZone
+          value: Etc/UTC
+      - equal:
+          path: spec.concurrencyPolicy
+          value: Forbid
+
+  - it: keeps failed jobs, so a failed backup stays visible
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.failedJobsHistoryLimit
+          value: 3
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.restartPolicy
+          value: Never
+
+  - it: backs up the Funnel database with SQL Server's own image, then uploads with the AWS CLI's
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].image
+          value: mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].command
+          value: [/bin/bash, /scripts/backup.sh]
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].env
+          content: { name: DATABASE, value: Funnel }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].env
+          content: { name: SQL_SERVER_HOST, value: sql-server }
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          pattern: ^public\.ecr\.aws/aws-cli/aws-cli:\d+\.\d+\.\d+$
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          value: [/bin/bash, /scripts/upload.sh]
+
+  - it: signs in to SQL Server with the password from the secret, never on a command line
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].env
+          content:
+            name: SQLCMDPASSWORD
+            valueFrom: { secretKeyRef: { name: sql-server-parameters, key: MSSQL_SA_PASSWORD } }
+
+  - it: uploads to the bucket named in SQL Server's parameters, in the node's region
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: BACKUP_BUCKET
+            valueFrom: { secretKeyRef: { name: sql-server-parameters, key: BACKUP_BUCKET, optional: true } }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: { name: AWS_REGION, value: us-east-1 }
+
+  - it: refuses to render without the region
+    template: templates/backup-cronjob.yaml
+    set:
+      backup.region: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: backup.region is required
+
+  - it: reads the backups from SQL Server's own volume, where SQL Server writes them
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].env
+          content: { name: BACKUP_DIRECTORY, value: /var/opt/mssql/backup }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: { name: BACKUP_DIRECTORY, value: /var/opt/mssql/backup }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content: { name: data, persistentVolumeClaim: { claimName: data-sql-server-0 } }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: { name: data, mountPath: /var/opt/mssql/backup, subPath: backup }
+
+  - it: lets the backup step name the backup on SQL Server's volume once it is verified
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].volumeMounts
+          content: { name: data, mountPath: /var/opt/mssql }
+
+  - it: reaches the node's role through the host's network, the only way past the metadata hop limit
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.hostNetwork
+          value: true
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.dnsPolicy
+          value: ClusterFirstWithHostNet
+
+  - it: runs as SQL Server's non-root user, with a read-only file system and no capabilities
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.runAsUser
+          value: 10001
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].securityContext
+          value: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext
+          value: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: carries the scripts from the chart
+    template: templates/backup-scripts.yaml
+    asserts:
+      - matchRegex:
+          path: data["backup.sh"]
+          pattern: BACKUP DATABASE
+      - matchRegex:
+          path: data["upload.sh"]
+          pattern: aws s3 cp
+
+  - it: restarts nothing when the scripts change, since each job reads them afresh
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content: { name: scripts, configMap: { name: sql-server-backup-scripts } }
+
+  - it: can be turned off
+    set:
+      backup.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

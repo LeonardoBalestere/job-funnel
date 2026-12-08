@@ -6,10 +6,11 @@ A merge to `main` puts the Funnel API live on the single-node k3s cluster of [AD
 |---|---|
 | [`charts/funnel-api/`](./charts/funnel-api) | The Funnel API: Deployment, Service, Ingress and the HTTP-to-HTTPS redirect |
 | [`charts/platform/`](./charts/platform) | What every service shares on top of cert-manager: the Let's Encrypt `ClusterIssuer` |
-| [`charts/sql-server/`](./charts/sql-server) | SQL Server Express, Funnel's data store, as a single-pod StatefulSet on a persistent volume |
+| [`charts/sql-server/`](./charts/sql-server) | SQL Server Express, Funnel's data store, as a single-pod StatefulSet on a persistent volume, and its hourly backup to S3 |
 | [`environments/single-node/`](./environments/single-node) | The values of the single-node cluster, one file per release. The managed cluster (ADR 0010) gets its own directory |
 | [`pipeline/deploy.sh`](./pipeline/deploy.sh) | Runs in the pipeline: sends the deployment to the node and waits for it |
 | [`node/deploy.sh`](./node/deploy.sh) | Runs on the node: installs Helm, deploys cert-manager, the platform and SQL Server, copies the secrets, deploys the service |
+| [`restore/restore.sh`](./restore/restore.sh), [`node/restore.sh`](./node/restore.sh) | Restore SQL Server's database from its backups; see [`backups.md`](./backups.md) |
 
 The image is built from [`src/funnel/JobFunnel.Funnel.Api/Dockerfile`](../src/funnel/JobFunnel.Funnel.Api/Dockerfile): a chiseled ASP.NET runtime, with no shell, running as a non-root user.
 
@@ -39,7 +40,7 @@ Every table of the `Funnel` database carries the tenant, and row-level security 
 EXEC sys.sp_set_session_context @key = N'TenantId', @value = '<tenant id>', @read_only = 1;
 ```
 
-Backups are not in place yet; they are a separate piece of work.
+A CronJob backs the `Funnel` database up to S3 every hour: a full backup a day and log backups in between. [`backups.md`](./backups.md) is the runbook: how the backups work, how to see that they do, and how to restore.
 
 ## HTTPS
 
@@ -90,11 +91,13 @@ Once, after the base infrastructure is applied ([`infra/README.md`](../infra/REA
 
    `TrustServerCertificate` is needed because SQL Server presents its own self-signed certificate; the connection never leaves the node. The password is read once, when SQL Server first creates its data; changing the parameter later does not change it.
 
+4. Once backups are in place (they need `infra/base` applied with [`backups.tf`](../infra/base/backups.tf), which creates the bucket, lets the node write to it and writes `/job-funnel/sql-server/BACKUP_BUCKET`), check a restore and record it, as [`backups.md`](./backups.md#check-a-restore) describes.
+
 Every merge to `main` then deploys. The first deployment takes longer: it installs Helm and cert-manager, pulls and starts SQL Server, creates the database, and waits for the first certificate.
 
 ## Checks
 
-The `Helm charts and deployment scripts` job runs on every pull request, over the three charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them, ShellCheck, and the tests of both scripts, which run them against stand-ins for `aws`, `kubectl` and `helm`. Locally, with Helm and the helm-unittest plugin:
+The `Helm charts and deployment scripts` job runs on every pull request, over the three charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
 
 ```sh
 helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server
@@ -117,6 +120,7 @@ Dependabot does not track these; bump them by hand:
 | Helm | `HELM_VERSION` in [`node/deploy.sh`](./node/deploy.sh) and in the CI workflow, and the stand-ins in both scripts' tests |
 | cert-manager | `CERT_MANAGER_VERSION` in [`node/deploy.sh`](./node/deploy.sh) |
 | SQL Server | `image.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml), and `SqlServerImage` in the Funnel service tests, which must run the same image |
+| AWS CLI, for the backup upload | `backup.uploadImage.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml) |
 | helm-unittest, kubeconform | The `deployment-checks` job of the CI workflow |
 | ECR credential provider | `ecr_credential_provider` in [`infra/base/variables.tf`](../infra/base/variables.tf), with the SHA-256 published next to the binary |
 

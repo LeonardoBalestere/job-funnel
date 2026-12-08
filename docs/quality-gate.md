@@ -4,7 +4,7 @@ A pull request into `main` merges only when these checks pass:
 
 | Check | Workflow | What it does |
 |---|---|---|
-| `Build, style and tests` | `ci.yml` | Restore, build with warnings as errors, `dotnet format --verify-no-changes`, all tests (the service tests start SQL Server in Docker), and publishes the OpenAPI document of `/v1` as the `openapi-funnel-v1` artifact |
+| `Build, style and tests` | `ci.yml` | Restore, build with warnings as errors, `dotnet format --verify-no-changes`, all tests (the service tests start SQL Server in Docker), the end-to-end test of SQL Server's backups and restore ([deploy/backups.md](../deploy/backups.md#tests)), and publishes the OpenAPI document of `/v1` as the `openapi-funnel-v1` artifact |
 | `SonarQube Cloud` | `ci.yml` | Builds and tests again with Coverlet coverage, sends both to SonarQube Cloud and fails when its quality gate fails |
 | `Analyze (csharp)` | `codeql.yml` | CodeQL data-flow analysis with the `security-extended` queries; also runs weekly |
 | `Terraform (bootstrap)`, `Terraform (base)` | `infrastructure.yml` | `terraform fmt -check`, `validate` and `test` against a mocked provider, per stack in `infra/` |

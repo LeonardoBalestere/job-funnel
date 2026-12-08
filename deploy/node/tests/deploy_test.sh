@@ -110,6 +110,8 @@ check "SQL Server's password becomes a key of its own secret" \
   grep -qxF "MSSQL_SA_PASSWORD=sa p4ssword" "$root/secret"
 check "SQL Server is deployed with this environment's values and waited for" \
   bash -c "grep '^helm upgrade --install sql-server ' '$root/calls' | grep -F 'environments/single-node/sql-server.yaml' | grep -qF -- '--wait'"
+check "SQL Server's backups go to the bucket in the node's region" \
+  bash -c "grep '^helm upgrade --install sql-server ' '$root/calls' | grep -qF -- '--set-string backup.region=us-east-1'"
 check "the SQL Server password is never passed on a command line" bash -c "! grep -q 'p4ssword' '$root/calls'"
 rm -rf "$root"
 

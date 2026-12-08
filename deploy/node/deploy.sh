@@ -141,7 +141,8 @@ secrets_checksum() {
   kubectl get secret "$1-parameters" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1
 }
 
-# SQL Server, on its persistent volume. Unchanged, it is a no-op; changed, the one pod is replaced,
+# SQL Server, on its persistent volume, and its hourly backup to the backup bucket, which is in the
+# node's region (deploy/backups.md). Unchanged, it is a no-op; changed, the one pod is replaced,
 # so SQL Server is down for the minute it takes to restart. Waits until it accepts connections, so
 # the service's migrations, which run next, find it.
 deploy_sql_server() {
@@ -151,6 +152,7 @@ deploy_sql_server() {
     --namespace "$NAMESPACE" \
     --values "$VALUES_DIR/$SQL_SERVER_RELEASE.yaml" \
     --set-string "secrets.checksum=$(secrets_checksum "$SQL_SERVER_RELEASE")" \
+    --set-string "backup.region=$AWS_REGION" \
     --atomic --wait --timeout 10m --history-max 5
 }
 

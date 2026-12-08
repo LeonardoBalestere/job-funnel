@@ -44,6 +44,11 @@ jobs:
       - name: Test
         run: dotnet test --no-build --configuration Release
 
+      # SQL Server's backup job and the restore, end to end against SQL Server in Docker with the
+      # schema the API's own migrations create (deploy/backups.md).
+      - name: Back up and restore SQL Server
+        run: deploy/restore/tests/backup_restore_test.sh
+
       # The /v1 contract the web app generates its types from (ADR 0011). The build runs the API's
       # entry point just far enough to describe its endpoints; it needs no database.
       - name: Generate the OpenAPI document
@@ -154,7 +159,8 @@ jobs:
           helm lint --strict charts/funnel-api --values environments/single-node/funnel-api.yaml \
             --set image.repository=registry.example/funnel-api,image.tag=test,ingress.host=api.example.com
           helm lint --strict charts/platform --values environments/single-node/platform.yaml
-          helm lint --strict charts/sql-server --values environments/single-node/sql-server.yaml
+          helm lint --strict charts/sql-server --values environments/single-node/sql-server.yaml \
+            --set backup.region=us-east-1
 
       - name: Test the charts
         working-directory: deploy
@@ -172,7 +178,7 @@ jobs:
           helm template platform charts/platform --namespace cert-manager \
             --values environments/single-node/platform.yaml >"$RUNNER_TEMP/rendered/platform.yaml"
           helm template sql-server charts/sql-server --namespace job-funnel \
-            --values environments/single-node/sql-server.yaml --set secrets.checksum=test \
+            --values environments/single-node/sql-server.yaml --set secrets.checksum=test,backup.region=us-east-1 \
             >"$RUNNER_TEMP/rendered/sql-server.yaml"
 
       # Traefik's and cert-manager's resources have no schema in the default catalog; they are
@@ -189,14 +195,21 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
           hide-progress: true
+          # Findings accepted by design, each with its reason.
+          trivyignores: deploy/.trivyignore.yaml
 
       - name: Check the scripts
-        run: shellcheck deploy/node/*.sh deploy/node/tests/*.sh deploy/pipeline/*.sh deploy/pipeline/tests/*.sh
+        run: >
+          shellcheck deploy/node/*.sh deploy/node/tests/*.sh deploy/pipeline/*.sh deploy/pipeline/tests/*.sh
+          deploy/restore/*.sh deploy/restore/tests/*.sh
+          deploy/charts/sql-server/files/*.sh deploy/charts/sql-server/files/tests/*.sh
 
       - name: Test the scripts
         run: |
           deploy/node/tests/deploy_test.sh
           deploy/pipeline/tests/deploy_test.sh
+          deploy/charts/sql-server/files/tests/backup_test.sh
+          deploy/charts/sql-server/files/tests/upload_test.sh
 
   # Builds and scans the Funnel image on every run. On main, once every other check has passed, it
   # pushes the image and deploys it (deploy/README.md). The workflow's concurrency group runs main

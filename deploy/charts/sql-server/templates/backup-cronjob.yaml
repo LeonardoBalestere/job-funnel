@@ -1,0 +1,141 @@
+{{- if .Values.backup.enabled -}}
+{{- $secret := required "secrets.name is required: the Secret with MSSQL_SA_PASSWORD" .Values.secrets.name -}}
+{{- $region := required "backup.region is required: the backup bucket's region" .Values.backup.region -}}
+{{- $fullname := include "sql-server.fullname" . -}}
+{{- $directory := "/var/opt/mssql/backup" -}}
+# Backs up the database every hour and uploads the backup to the backup bucket (deploy/backups.md).
+# SQL Server writes the backup to its own volume, under backup/; the upload then reads it from the
+# same volume, which this pod mounts beside SQL Server on the one node. A failed backup or upload
+# fails the job, which is kept, with its log, for kubectl get jobs.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}-backup
+  labels:
+    {{- include "sql-server.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  timeZone: Etc/UTC
+  # Backups run one after another, so their times order them as SQL Server's log chain does.
+  concurrencyPolicy: Forbid
+  # A run missed while the node was down starts when it is back, if within the hour.
+  startingDeadlineSeconds: 3000
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "sql-server.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: backup
+    spec:
+      # Retries a run that fails on a transient error, such as SQL Server restarting.
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "sql-server.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          # Pods cannot reach the instance's metadata, where the node's role is: its hop limit is
+          # one (infra/base/node.tf). This pod runs in the node's network instead, so the upload
+          # gets the role's credentials, which may only put objects into the backup bucket. Trivy's
+          # finding on it is accepted in deploy/.trivyignore.yaml.
+          hostNetwork: true
+          dnsPolicy: ClusterFirstWithHostNet
+          securityContext:
+            runAsNonRoot: true
+            # SQL Server's user, which owns the backup files.
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: backup
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: [/bin/bash, /scripts/backup.sh]
+              env:
+                - name: SQL_SERVER_HOST
+                  value: {{ $fullname }}
+                - name: DATABASE
+                  value: {{ .Values.backup.database | quote }}
+                - name: BACKUP_DIRECTORY
+                  value: {{ $directory }}
+                - name: SQLCMDPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $secret }}
+                      key: MSSQL_SA_PASSWORD
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+                # SQL Server's volume, at SQL Server's own path: the script gives the backup its
+                # name once SQL Server has verified it. The whole volume, since the backup
+                # directory does not exist before SQL Server writes the first backup.
+                - name: data
+                  mountPath: /var/opt/mssql
+          containers:
+            - name: upload
+              image: "{{ .Values.backup.uploadImage.repository }}:{{ .Values.backup.uploadImage.tag }}"
+              imagePullPolicy: IfNotPresent
+              command: [/bin/bash, /scripts/upload.sh]
+              env:
+                - name: BACKUP_DIRECTORY
+                  value: {{ $directory }}
+                - name: BACKUP_BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $secret }}
+                      key: BACKUP_BUCKET
+                      # Without it the upload fails with the parameter's name, rather than the pod
+                      # never starting.
+                      optional: true
+                - name: AWS_REGION
+                  value: {{ $region | quote }}
+                - name: HOME
+                  value: /tmp
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+                # Only the backup directory of SQL Server's volume, which SQL Server created when
+                # it wrote the backup, before this container started.
+                - name: data
+                  mountPath: {{ $directory }}
+                  subPath: backup
+          volumes:
+            - name: scripts
+              configMap:
+                name: {{ $fullname }}-backup-scripts
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            # The StatefulSet's claim for its one pod.
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-{{ $fullname }}-0
+{{- end }}

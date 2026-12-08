@@ -18,6 +18,11 @@ output "data_volume_id" {
   value       = aws_ebs_volume.data.id
 }
 
+output "backup_bucket" {
+  description = "The bucket SQL Server's backups are uploaded to; restores read from it (deploy/backups.md)."
+  value       = aws_s3_bucket.backups.bucket
+}
+
 output "repository_urls" {
   description = "ECR repository URL per service image."
   value       = { for image, repository in aws_ecr_repository.service : image => repository.repository_url }

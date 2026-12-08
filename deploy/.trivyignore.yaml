@@ -1,0 +1,10 @@
+# Findings in the rendered manifests that are accepted by design, each with its reason. The CI
+# workflow passes this file to Trivy's scan of the rendered single-node environment.
+misconfigurations:
+  - id: KSV-0009
+    paths:
+      - sql-server.yaml
+    statement: >-
+      The backup CronJob runs in the node's network, the only way it can use the node's role to
+      upload backups: the instance metadata's hop limit of one keeps every other pod from it
+      (deploy/charts/sql-server/templates/backup-cronjob.yaml).

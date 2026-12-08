@@ -1,6 +1,9 @@
 suite: single-node environment
 values:
   - ../../../environments/single-node/sql-server.yaml
+# The deployment sets the region (deploy/node/deploy.sh).
+set:
+  backup.region: us-east-1
 release:
   name: sql-server
   namespace: job-funnel
@@ -27,3 +30,13 @@ tests:
       - equal:
           path: metadata.name
           value: sql-server
+
+  - it: backs up the Funnel database every hour
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - equal:
+          path: spec.schedule
+          value: "5 * * * *"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].env
+          content: { name: DATABASE, value: Funnel }

@@ -33,3 +33,24 @@ secrets:
   name: ""
   # A digest of the Secret's contents, so a changed secret restarts the pod.
   checksum: ""
+
+# Backups to the backup bucket (infra/base/backups.tf), taken by a CronJob in the cluster: a log
+# backup every hour and a full backup with the first run of each day. See deploy/backups.md.
+backup:
+  enabled: true
+  # Minute 5 of every hour, in UTC; the first run of each UTC day takes the full backup.
+  schedule: "5 * * * *"
+  database: Funnel
+  # The bucket's region, the node's; the deployment sets it. The bucket's name is the
+  # BACKUP_BUCKET key of the secret, from Parameter Store.
+  region: ""
+  # Uploads the backups with the node's role.
+  uploadImage:
+    repository: public.ecr.aws/aws-cli/aws-cli
+    tag: 2.43.3
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
