@@ -12,6 +12,8 @@ Three assumptions the design rests on are checked before any feature work. Each 
 | Do k3s, SQL Server, MongoDB, RabbitMQ, Redis and four .NET processes fit in 8 GB, and does the node recover its data volume after a spot interruption? | The permanent environment depends on it ([ADR 0010](./adr/0010-single-node-k3s-with-in-cluster-data-stores.md)) | Use a larger instance, or move MongoDB to a managed free tier |
 | Are MassTransit and MediatR still under commercial licences in their current versions? | It is one of the two reasons they were ruled out ([ADR 0005](./adr/0005-rabbitmq-with-the-plain-client.md)) | The decision stands on its other reason; the ADR is corrected |
 
+The second question was carried into phase 1 as an accepted risk and answered there, on the running node: yes to both. An interrupted instance was replaced and healthy again, with its data, in under five minutes, and the node had 70% of its memory left, enough for the stores and processes still to come with each kept to a limit. The drill, the measurements and the budget are in [`deploy/recovery.md`](../deploy/recovery.md).
+
 ## Phase 1: minimal funnel
 
 - Terraform for the base: network, instance, container registry, DNS, identity provider.

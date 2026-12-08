@@ -111,7 +111,7 @@ dig +short api.example.com
 terraform output public_ip
 ```
 
-To check recovery, terminate the instance from the EC2 console: the auto scaling group starts a replacement, which re-attaches the volume and the address, and `kubectl get nodes` shows the same node `Ready` again.
+To check recovery, interrupt the instance on purpose with the drill in [`deploy/recovery.md`](../deploy/recovery.md): the auto scaling group starts a replacement, which re-attaches the volume and the address, and the drill checks that the same node, the API and its data are back.
 
 ### 5. Sign in as the owner
 
