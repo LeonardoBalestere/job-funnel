@@ -1,0 +1,12 @@
+# Funnel with sign-in through the Cognito pool that infra/local creates in LocalStack, in place of
+# /dev/token:
+#   docker compose -f compose.yaml -f compose.localstack.yaml up --build
+services:
+  api:
+    environment:
+      Authentication__Authority: http://localhost.localstack.cloud:4566/us-east-1_jobfunnel
+      Authentication__ClientId: jobfunnellocalweb
+    # That name is 127.0.0.1 everywhere, which in the container is the container itself; LocalStack
+    # listens on the host.
+    extra_hosts:
+      - "localhost.localstack.cloud:host-gateway"

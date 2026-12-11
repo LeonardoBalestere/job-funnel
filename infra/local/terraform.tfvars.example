@@ -1,0 +1,3 @@
+# The local owner's password: at least 14 characters, with lower case, upper case, a digit and one
+# of . _ + = -
+owner_password = ""
