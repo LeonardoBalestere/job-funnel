@@ -25,6 +25,8 @@ internal static class OwnerSignIn
             .AddJwtBearer(options =>
             {
                 options.Authority = development || string.IsNullOrWhiteSpace(authority) ? null : authority;
+                // LocalStack's pool issues tokens under an http address, which only Development accepts.
+                options.RequireHttpsMetadata = !environment.IsDevelopment();
                 options.MapInboundClaims = false;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
