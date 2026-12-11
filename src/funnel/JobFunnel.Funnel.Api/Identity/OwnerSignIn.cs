@@ -19,7 +19,7 @@ internal static class OwnerSignIn
         var authority = configuration[$"{Section}:Authority"];
         var clientId = configuration[$"{Section}:ClientId"];
         var development = DevelopmentSignIn.IsEnabled(configuration, environment);
-        var developmentKey = development ? DevelopmentSignIn.SigningKey(configuration) : null;
+        var developmentKey = development ? DevelopmentSignIn.SigningKey : null;
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>

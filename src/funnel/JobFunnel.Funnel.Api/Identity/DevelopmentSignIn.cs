@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -11,14 +10,13 @@ namespace JobFunnel.Funnel.Api.Identity;
 /// Stands in for the Cognito user pool on a developer's machine, so the owner's operations can be
 /// exercised without AWS. It is on only in the Development environment and only when no pool is
 /// configured (<c>Authentication:Authority</c> empty): it then trusts tokens signed with
-/// <c>Authentication:Development:SigningKey</c>, or by default with a key made at start-up, and issues them, shaped like Cognito's access
+/// a key made at start-up and never stored, and issues them, shaped like Cognito's access
 /// tokens, at <c>POST /dev/token</c>. Every other check of <see cref="OwnerSignIn"/> still applies.
 /// </summary>
 internal static class DevelopmentSignIn
 {
     public const string Issuer = "https://localhost/job-funnel-development";
     public const string TokenPath = "/dev/token";
-    private const string SigningKeySetting = $"{OwnerSignIn.Section}:Development:SigningKey";
     private static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
 
     // Made per process, so no key is ever committed; tokens issued before a restart stop working.
@@ -27,23 +25,7 @@ internal static class DevelopmentSignIn
     public static bool IsEnabled(IConfiguration configuration, IHostEnvironment environment) =>
         environment.IsDevelopment() && string.IsNullOrWhiteSpace(configuration[$"{OwnerSignIn.Section}:Authority"]);
 
-    public static SymmetricSecurityKey SigningKey(IConfiguration configuration)
-    {
-        var key = configuration[SigningKeySetting];
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            return ProcessKey;
-        }
-
-        // HS256 needs at least 256 bits.
-        if (Encoding.UTF8.GetByteCount(key) < 32)
-        {
-            throw new InvalidOperationException(
-                $"{SigningKeySetting}, when set, must have at least 32 bytes.");
-        }
-
-        return new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));
-    }
+    public static SymmetricSecurityKey SigningKey => ProcessKey;
 
     public static IEndpointRouteBuilder MapDevelopmentSignIn(this IEndpointRouteBuilder endpoints, IConfiguration configuration)
     {
@@ -77,7 +59,7 @@ internal static class DevelopmentSignIn
             NotBefore = now,
             IssuedAt = now,
             Expires = now.Add(Lifetime),
-            SigningCredentials = new SigningCredentials(SigningKey(configuration), SecurityAlgorithms.HmacSha256),
+            SigningCredentials = new SigningCredentials(SigningKey, SecurityAlgorithms.HmacSha256),
         };
 
         return Results.Ok(new DevelopmentToken(

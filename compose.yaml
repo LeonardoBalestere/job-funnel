@@ -3,7 +3,7 @@
 # SQL Server, then `migrate` (schema and demonstration seed), then the API on http://localhost:5024.
 # An owner token for the write operations: curl -X POST http://localhost:5024/dev/token
 # The SQL Server password comes from MSSQL_SA_PASSWORD, in the environment or in a .env file
-# beside this one (git ignores it), e.g. MSSQL_SA_PASSWORD=<at least 8 chars, upper, lower, digit>.
+# beside this one (git ignores it); SQL Server wants 8+ characters with upper, lower and digits.
 name: job-funnel
 
 x-funnel-env: &funnel-env
