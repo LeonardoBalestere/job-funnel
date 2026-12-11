@@ -2,12 +2,13 @@
 #   docker compose up --build
 # SQL Server, then `migrate` (schema and demonstration seed), then the API on http://localhost:5024.
 # An owner token for the write operations: curl -X POST http://localhost:5024/dev/token
-# The password is for this local container only.
+# The SQL Server password comes from MSSQL_SA_PASSWORD, in the environment or in a .env file
+# beside this one (git ignores it), e.g. MSSQL_SA_PASSWORD=<at least 8 chars, upper, lower, digit>.
 name: job-funnel
 
 x-funnel-env: &funnel-env
   ASPNETCORE_ENVIRONMENT: Development
-  ConnectionStrings__Funnel: Server=sql,1433;Database=Funnel;User Id=sa;Password=Local-Dev-1a!;TrustServerCertificate=True
+  ConnectionStrings__Funnel: Server=sql,1433;Database=Funnel;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True
 
 services:
   sql:
@@ -15,7 +16,7 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: Express
-      MSSQL_SA_PASSWORD: Local-Dev-1a!
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
     ports:
       - "1433:1433"
     volumes:

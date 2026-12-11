@@ -25,7 +25,6 @@ public class DevelopmentSignInTests(FunnelService service)
                 .UseSetting("ConnectionStrings:Funnel", service.ConnectionString)
                 .UseSetting("Authentication:Authority", "")
                 .UseSetting("Authentication:ClientId", "funnel-local")
-                .UseSetting("Authentication:Development:SigningKey", "a-development-key-of-at-least-32-bytes")
                 .UseSetting("Tenancy:OwnerSubject", owner.ToString()))
             .CreateClient();
 #pragma warning restore CA2000

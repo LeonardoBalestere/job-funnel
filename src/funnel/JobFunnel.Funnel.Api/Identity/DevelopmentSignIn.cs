@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -10,7 +11,7 @@ namespace JobFunnel.Funnel.Api.Identity;
 /// Stands in for the Cognito user pool on a developer's machine, so the owner's operations can be
 /// exercised without AWS. It is on only in the Development environment and only when no pool is
 /// configured (<c>Authentication:Authority</c> empty): it then trusts tokens signed with
-/// <c>Authentication:Development:SigningKey</c> and issues them, shaped like Cognito's access
+/// <c>Authentication:Development:SigningKey</c>, or by default with a key made at start-up, and issues them, shaped like Cognito's access
 /// tokens, at <c>POST /dev/token</c>. Every other check of <see cref="OwnerSignIn"/> still applies.
 /// </summary>
 internal static class DevelopmentSignIn
@@ -20,17 +21,25 @@ internal static class DevelopmentSignIn
     private const string SigningKeySetting = $"{OwnerSignIn.Section}:Development:SigningKey";
     private static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
 
+    // Made per process, so no key is ever committed; tokens issued before a restart stop working.
+    private static readonly SymmetricSecurityKey ProcessKey = new(RandomNumberGenerator.GetBytes(32));
+
     public static bool IsEnabled(IConfiguration configuration, IHostEnvironment environment) =>
         environment.IsDevelopment() && string.IsNullOrWhiteSpace(configuration[$"{OwnerSignIn.Section}:Authority"]);
 
     public static SymmetricSecurityKey SigningKey(IConfiguration configuration)
     {
         var key = configuration[SigningKeySetting];
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return ProcessKey;
+        }
+
         // HS256 needs at least 256 bits.
-        if (string.IsNullOrWhiteSpace(key) || Encoding.UTF8.GetByteCount(key) < 32)
+        if (Encoding.UTF8.GetByteCount(key) < 32)
         {
             throw new InvalidOperationException(
-                $"Without a Cognito pool, the Development environment needs {SigningKeySetting} of at least 32 bytes.");
+                $"{SigningKeySetting}, when set, must have at least 32 bytes.");
         }
 
         return new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));

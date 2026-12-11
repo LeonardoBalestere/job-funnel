@@ -24,20 +24,22 @@ dotnet build
 dotnet test
 ```
 
-To run Funnel, in the Development environment and without AWS:
+To run Funnel, in the Development environment and without AWS, put a SQL Server password of your choice in a `.env` file at the root (git ignores it), then start everything:
 
 ```sh
+echo 'MSSQL_SA_PASSWORD=<password>' > .env
 docker compose up --build
 ```
 
-It starts SQL Server, runs `migrate` (schema and demonstration seed) and serves the API on `http://localhost:5024`. To run the API from the IDE or with `dotnet run` instead, start only the database with `docker compose up -d sql`, then:
+It starts SQL Server, runs `migrate` (schema and demonstration seed) and serves the API on `http://localhost:5024`. To run the API from the IDE or with `dotnet run` instead, start only the database with `docker compose up -d sql`, store its connection string once in the API's user secrets, then:
 
 ```sh
+dotnet user-secrets --project src/funnel/JobFunnel.Funnel.Api set ConnectionStrings:Funnel 'Server=localhost,1433;Database=Funnel;User Id=sa;Password=<password>;TrustServerCertificate=True'
 dotnet run --project src/funnel/JobFunnel.Funnel.Api -- migrate
 dotnet run --project src/funnel/JobFunnel.Funnel.Api
 ```
 
-`ASPNETCORE_ENVIRONMENT` picks the settings. `Development` reads `appsettings.Development.json`, which holds only local, non-secret values: the database above, the personal site at `http://localhost:4200` as the allowed origin, a fixed owner and the key of a local sign-in. With no Cognito pool configured (`Authentication:Authority` empty) it stands in for one: `POST /dev/token` returns an owner access token, valid for eight hours, that the write operations accept:
+`ASPNETCORE_ENVIRONMENT` picks the settings. `Development` reads `appsettings.Development.json`, which holds no secrets: the personal site at `http://localhost:4200` as the allowed origin and a fixed owner. The database password lives only in `.env` and the user secrets. With no Cognito pool configured (`Authentication:Authority` empty) it stands in for one: `POST /dev/token` returns an owner access token, valid for eight hours or until the API restarts (its signing key is made at start-up), that the write operations accept:
 
 ```sh
 token=$(curl -s -X POST http://localhost:5024/dev/token | jq -r .access_token)
