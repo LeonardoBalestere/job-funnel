@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stack: [bootstrap, base, local]
+        stack: [bootstrap, base]
 
     defaults:
       run:

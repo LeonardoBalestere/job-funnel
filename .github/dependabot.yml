@@ -31,7 +31,7 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: terraform
-    directories: [/infra/base, /infra/bootstrap, /infra/local]
+    directories: [/infra/base, /infra/bootstrap]
     schedule:
       interval: weekly
       day: monday
