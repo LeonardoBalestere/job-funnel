@@ -6,6 +6,8 @@
     <OpenApiGenerateDocuments Condition="'$(OpenApiGenerateDocuments)' == ''">false</OpenApiGenerateDocuments>
     <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)/../../../artifacts/openapi</OpenApiDocumentsDirectory>
     <OpenApiGenerateDocumentsOptions>--file-name funnel</OpenApiGenerateDocumentsOptions>
+    <!-- Per-machine settings in Development, outside the repository: dotnet user-secrets set <key> <value> -->
+    <UserSecretsId>job-funnel-funnel-api</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

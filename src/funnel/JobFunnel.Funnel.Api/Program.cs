@@ -24,7 +24,7 @@ builder.Services.AddSerilog(
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantContext, RequestTenantContext>();
-builder.Services.AddOwnerSignIn(builder.Configuration);
+builder.Services.AddOwnerSignIn(builder.Configuration, builder.Environment);
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
@@ -66,5 +66,9 @@ app.MapOpenApi();
 var v1 = app.MapGroup("/v1");
 v1.MapOpportunityEndpoints();
 v1.MapProvisionalRegistrationEndpoint();
+if (DevelopmentSignIn.IsEnabled(app.Configuration, app.Environment))
+{
+    app.MapDevelopmentSignIn(app.Configuration);
+}
 
 await app.RunAsync();
