@@ -1,0 +1,51 @@
+# Funnel on a developer's machine, in the Development environment and without AWS:
+#   docker compose up --build
+# SQL Server, then `migrate` (schema and demonstration seed), then the API on http://localhost:5024.
+# An owner token for the write operations: curl -X POST http://localhost:5024/dev/token
+# The password is for this local container only.
+name: job-funnel
+
+x-funnel-env: &funnel-env
+  ASPNETCORE_ENVIRONMENT: Development
+  ConnectionStrings__Funnel: Server=sql,1433;Database=Funnel;User Id=sa;Password=Local-Dev-1a!;TrustServerCertificate=True
+
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Express
+      MSSQL_SA_PASSWORD: Local-Dev-1a!
+    ports:
+      - "1433:1433"
+    volumes:
+      - sql-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: src/funnel/JobFunnel.Funnel.Api/Dockerfile
+    image: funnel-api:local
+    command: ["migrate"]
+    environment: *funnel-env
+    depends_on:
+      sql:
+        condition: service_healthy
+
+  api:
+    image: funnel-api:local
+    environment: *funnel-env
+    ports:
+      - "5024:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  sql-data:

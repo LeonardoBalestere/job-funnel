@@ -12,26 +12,30 @@ internal static class OwnerSignIn
 {
     public const string Section = "Authentication";
 
-    public static IServiceCollection AddOwnerSignIn(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddOwnerSignIn(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         // The pool's issuer, https://cognito-idp.<region>.amazonaws.com/<pool id>, which also
         // publishes the signing keys. Without it, no token is valid and every request is anonymous.
         var authority = configuration[$"{Section}:Authority"];
         var clientId = configuration[$"{Section}:ClientId"];
+        var development = DevelopmentSignIn.IsEnabled(configuration, environment);
+        var developmentKey = development ? DevelopmentSignIn.SigningKey(configuration) : null;
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>
             {
-                options.Authority = string.IsNullOrWhiteSpace(authority) ? null : authority;
+                options.Authority = development || string.IsNullOrWhiteSpace(authority) ? null : authority;
                 options.MapInboundClaims = false;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
-                    ValidIssuer = authority,
+                    ValidIssuer = development ? DevelopmentSignIn.Issuer : authority,
                     ValidateLifetime = true,
                     RequireExpirationTime = true,
                     ClockSkew = TimeSpan.FromMinutes(1),
                     ValidateIssuerSigningKey = true,
+                    // Development without a pool: the local key replaces the pool's published keys.
+                    IssuerSigningKey = developmentKey,
                     // A Cognito access token names its app client in client_id and has no aud,
                     // so the audience is checked below.
                     ValidateAudience = false,

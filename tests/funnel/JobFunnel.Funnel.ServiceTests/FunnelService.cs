@@ -49,6 +49,8 @@ public sealed class FunnelService : IAsyncLifetime
 #pragma warning disable CA2000 // Disposed in DisposeAsync.
         _factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => builder
+                // Not Development, so the developer's local settings and sign-in stay out of the tests.
+                .UseEnvironment("Testing")
                 .UseSetting("ConnectionStrings:Funnel", ConnectionString)
                 .UseSetting("Authentication:Authority", IdentityProvider.Issuer)
                 .UseSetting("Authentication:ClientId", IdentityProvider.ClientId)
