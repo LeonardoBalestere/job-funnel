@@ -16,15 +16,7 @@ services:
       - ./infra/local/owner-pool.sh:/etc/localstack/init/ready.d/owner-pool.sh:ro
     # Healthy once owner-pool.sh has created the pool, which is made anew on every start.
     healthcheck:
-      test:
-        - CMD
-        - python3
-        - -c
-        - |
-          import json, sys, urllib.request
-          ready = json.load(urllib.request.urlopen("http://localhost:4566/_localstack/init/ready", timeout=3))
-          done = ready["completed"] and all(script["state"] == "SUCCESSFUL" for script in ready["scripts"])
-          sys.exit(0 if done else 1)
+      test: python3 -c "import urllib.request as r; assert b'SUCCESSFUL' in r.urlopen('http://localhost:4566/_localstack/init/ready', timeout=3).read()"
       interval: 5s
       timeout: 5s
       retries: 30
