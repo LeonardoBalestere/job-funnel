@@ -4,6 +4,7 @@ using JobFunnel.Funnel.Domain.Opportunities;
 using JobFunnel.Funnel.Domain.Tenancy;
 using JobFunnel.Funnel.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
