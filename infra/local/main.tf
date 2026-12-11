@@ -33,10 +33,11 @@ provider "aws" {
 
 locals {
   pool_id      = "us-east-1_jobfunnel"
-  client_id    = "jobfunnellocalweb"
+  client_id    = "funnel-local"
   site_origins = ["http://localhost:4200"]
 
-  # The owner of appsettings.Development.json, so both local sign-ins share one tenant.
+  # The owner and, above, the client of appsettings.Development.json, so both local sign-ins share
+  # them and the API only needs the issuer.
   owner_subject = "00000000-0000-4000-8000-00000000d0e0"
   owner_email   = "owner@example.com"
 

@@ -41,21 +41,29 @@ lstk start
 docker compose -f compose.yaml -f compose.localstack.yaml up --build
 ```
 
-With `dotnet run` instead, set `Authentication__Authority` and `Authentication__ClientId` to the values in [`compose.localstack.yaml`](../../compose.localstack.yaml). The owner's subject is the one `appsettings.Development.json` already has, so both local sign-ins act for the same tenant.
+To run or debug the API from the IDE or with `dotnet run` instead, use the `localstack` launch profile, with LocalStack and the database started first:
+
+```sh
+lstk start
+docker compose up -d --wait sql
+dotnet run --project src/funnel/JobFunnel.Funnel.Api --launch-profile localstack
+```
+
+`lstk start` does nothing when LocalStack is already running and returns when it is ready, so it can be a step the IDE runs before launching. The app client and the owner's subject are the ones `appsettings.Development.json` already has, so both local sign-ins act for the same tenant.
 
 | | |
 |---|---|
 | User | `owner@example.com` |
 | Password | the `owner_password` you chose |
 | Hosted UI, for the web app | `http://localhost.localstack.cloud:4566/_aws/cognito-idp` |
-| App client | `jobfunnellocalweb` |
+| App client | `funnel-local` |
 | Callback | `http://localhost:4200/funnel/signed-in` |
 
 For a token without a browser:
 
 ```sh
 aws --profile localstack cognito-idp admin-initiate-auth \
-  --user-pool-id us-east-1_jobfunnel --client-id jobfunnellocalweb \
+  --user-pool-id us-east-1_jobfunnel --client-id funnel-local \
   --auth-flow ADMIN_USER_PASSWORD_AUTH \
   --auth-parameters USERNAME=owner@example.com,PASSWORD=<password> \
   --query AuthenticationResult.AccessToken --output text

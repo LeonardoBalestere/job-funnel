@@ -5,7 +5,6 @@ services:
   api:
     environment:
       Authentication__Authority: http://localhost.localstack.cloud:4566/us-east-1_jobfunnel
-      Authentication__ClientId: jobfunnellocalweb
     # That name is 127.0.0.1 everywhere, which in the container is the container itself; LocalStack
     # listens on the host.
     extra_hosts:
