@@ -8,6 +8,7 @@ WORKDIR /src
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props ./
 COPY src/shared/JobFunnel.Hosting/JobFunnel.Hosting.csproj src/shared/JobFunnel.Hosting/
 COPY src/shared/JobFunnel.Messaging/JobFunnel.Messaging.csproj src/shared/JobFunnel.Messaging/
+COPY src/shared/JobFunnel.Telemetry/JobFunnel.Telemetry.csproj src/shared/JobFunnel.Telemetry/
 COPY src/funnel/JobFunnel.Funnel.Domain/JobFunnel.Funnel.Domain.csproj src/funnel/JobFunnel.Funnel.Domain/
 COPY src/funnel/JobFunnel.Funnel.Application/JobFunnel.Funnel.Application.csproj src/funnel/JobFunnel.Funnel.Application/
 COPY src/funnel/JobFunnel.Funnel.Infrastructure/JobFunnel.Funnel.Infrastructure.csproj src/funnel/JobFunnel.Funnel.Infrastructure/

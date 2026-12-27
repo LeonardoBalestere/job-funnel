@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <PackageReference Include="MongoDB.Driver" />
+    <PackageReference Include="RabbitMQ.Client" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\JobFunnel.Dashboard.Domain\JobFunnel.Dashboard.Domain.csproj" />
+    <ProjectReference Include="..\..\shared\JobFunnel.Messaging\JobFunnel.Messaging.csproj" />
+    <ProjectReference Include="..\..\shared\JobFunnel.Telemetry\JobFunnel.Telemetry.csproj" />
+  </ItemGroup>
+
+</Project>

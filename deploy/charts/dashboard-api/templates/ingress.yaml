@@ -1,0 +1,41 @@
+{{- if .Values.ingress.enabled -}}
+{{- $host := required "ingress.host is required: the API's public host name" .Values.ingress.host -}}
+{{- $fullname := include "dashboard-api.fullname" . -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "dashboard-api.labels" . | nindent 4 }}
+  {{- if .Values.ingress.httpsOnly }}
+  annotations:
+    # HTTPS only; the Funnel API's ingress answers HTTP for the host with a redirect.
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecretName }}
+  # The certificate the Funnel API's ingress obtains for the host; cert-manager is not asked for a
+  # second one.
+  tls:
+    - hosts:
+        - {{ $host }}
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          {{- range .Values.ingress.paths }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}
+                port:
+                  name: http
+          {{- end }}
+{{- end }}

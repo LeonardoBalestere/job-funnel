@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Dashboard's rules for keeping a Timeline from the events of Catalog and Funnel: no
+       dependency on storage, the broker or the web. -->
+
+</Project>

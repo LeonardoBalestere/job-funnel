@@ -40,6 +40,10 @@ RABBITMQ_USER=job-funnel
 MONGODB_RELEASE=mongodb
 MONGODB_CREDENTIALS=mongodb-credentials
 MONGODB_CATALOG_USER=catalog
+# Dashboard's MongoDB user, in a Secret of its own: MongoDB's pod reads mongodb-credentials, so
+# adding a key there would restart it. Generated on the node, once, as the others.
+MONGODB_DASHBOARD_CREDENTIALS=mongodb-dashboard-credentials
+MONGODB_DASHBOARD_USER=dashboard
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
@@ -300,6 +304,40 @@ deploy_mongodb() {
     --atomic --wait --timeout 10m --history-max 5
   kubectl exec "$MONGODB_RELEASE-0" --namespace "$NAMESPACE" --container mongodb -- \
     mongosh --quiet --file /etc/job-funnel/bootstrap.js
+  ensure_mongodb_dashboard_user
+}
+
+# Creates Dashboard's credentials the first time, then its user with read and write on its own
+# database, or sets the user's password to the Secret's. The script goes to mongosh on standard
+# input, so the password is on no command line; mongosh signs in as root from the pod's environment.
+ensure_mongodb_dashboard_user() {
+  if ! kubectl get secret "$MONGODB_DASHBOARD_CREDENTIALS" --namespace "$NAMESPACE" >/dev/null 2>&1; then
+    log "generating Dashboard's MongoDB credentials"
+    local dir
+    dir=$(mktemp -d)
+    chmod 700 "$dir"
+    printf '%s' "$MONGODB_DASHBOARD_USER" >"$dir/DASHBOARD_USERNAME"
+    python3 -c 'import secrets, sys; open(sys.argv[1], "w").write(secrets.token_hex(24))' "$dir/DASHBOARD_PASSWORD"
+    kubectl create secret generic "$MONGODB_DASHBOARD_CREDENTIALS" --namespace "$NAMESPACE" --from-file="$dir" \
+      --dry-run=client --output yaml | apply
+    rm -rf "$dir"
+  fi
+  local password
+  password=$(kubectl get secret "$MONGODB_DASHBOARD_CREDENTIALS" --namespace "$NAMESPACE" \
+    --output jsonpath='{.data.DASHBOARD_PASSWORD}' | base64 --decode)
+  # The password is hexadecimal, so it needs no escaping in the script.
+  printf '%s\n' \
+    'const admin = db.getSiblingDB("admin");' \
+    'admin.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);' \
+    "const user = \"$MONGODB_DASHBOARD_USER\", pwd = \"$password\";" \
+    'if (admin.getUser(user) === null) {' \
+    '  admin.createUser({ user, pwd, roles: [{ role: "readWrite", db: "dashboard" }] });' \
+    '  print("created the user " + user);' \
+    '} else {' \
+    '  admin.updateUser(user, { pwd });' \
+    '}' |
+    kubectl exec --stdin "$MONGODB_RELEASE-0" --namespace "$NAMESPACE" --container mongodb -- \
+      mongosh --quiet --file /dev/stdin
 }
 
 deploy_service() {
