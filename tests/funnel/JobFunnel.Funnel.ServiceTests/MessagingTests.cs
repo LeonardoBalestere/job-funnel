@@ -55,7 +55,9 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
         message.Header(FunnelMessaging.TenantHeader).ShouldBe(tenant.ToString());
         // The publish is a span of the request's trace.
         message.Header(FunnelMessaging.TraceParentHeader)!.ShouldStartWith($"00-{trace}-");
-        (await Broker.UnpublishedAsync(service, tenant)).ShouldBe(0);
+        // The publisher marks the event published once the broker confirms it, which can be just
+        // after the consumer above received it.
+        await WaitUntilAsync(async () => await Broker.UnpublishedAsync(service, tenant) == 0);
     }
 
     [Fact]
