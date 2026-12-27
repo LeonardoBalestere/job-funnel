@@ -44,6 +44,7 @@ internal static class FunnelTelemetry
                 .AddSqlClientInstrumentation(options => options.RecordException = true)
                 .AddSource(FunnelMessaging.ActivitySourceName))
             .WithMetrics(metrics => metrics
+                .AddMeter(JobFunnel.Messaging.RetryingConsumer.MeterName)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation());

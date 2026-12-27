@@ -48,7 +48,7 @@ A CronJob backs the `Funnel` database up to S3 every hour: a full backup a day a
 
 ## RabbitMQ
 
-RabbitMQ 4 runs as the `rabbitmq` StatefulSet in the `job-funnel` namespace, reachable inside the cluster as `rabbitmq:5672`, from [`charts/rabbitmq`](./charts/rabbitmq). Its data, the durable queues and their messages, is a `local-path` volume of 1 GiB on the node's data volume, like SQL Server's. It requests and is limited to 512 MiB, is told that limit (`total_memory_available_override_value`), and blocks publishers once it uses 40 % of it. There is no management UI; only AMQP and the Prometheus metrics on 15692 listen.
+RabbitMQ 4 runs as the `rabbitmq` StatefulSet in the `job-funnel` namespace, reachable inside the cluster as `rabbitmq:5672`, from [`charts/rabbitmq`](./charts/rabbitmq). Its data, the durable queues and their messages, is a `local-path` volume of 1 GiB on the node's data volume, like SQL Server's. It requests and is limited to 512 MiB, is told that limit (`total_memory_available_override_value`), and blocks publishers once it uses 40 % of it. There is no management UI; only AMQP and the Prometheus metrics on 15692 listen. The shovel plugin is enabled too, to re-drive dead letters.
 
 Every service connects as one user, `job-funnel`, whose password the deployment generates on the node the first time and keeps in the `rabbitmq-credentials` Secret: it is in no parameter, and nobody needs to know it. RabbitMQ creates that user only on its first start, so the Secret is never regenerated while it exists. To read it on the node: `kubectl -n job-funnel get secret rabbitmq-credentials -o jsonpath='{.data.RABBITMQ_DEFAULT_PASS}' | base64 -d`. If the Secret is lost and the volume is not, delete the `data-rabbitmq-0` volume claim and the pod so both start anew; nothing is lost but messages in flight, which the outboxes publish again only if they were never confirmed.
 
@@ -62,8 +62,31 @@ Funnel publishes every status change through its outbox (ADR 0005, ADR 0007):
 Funnel consumes Catalog's `PostingCataloged` from its own durable queue, `funnel.posting-cataloged`, bound to `catalog.posting-cataloged` ([`PostingCatalogedConsumer`](../src/funnel/JobFunnel.Funnel.Infrastructure/Messaging/PostingCatalogedConsumer.cs)), in the API's process:
 
 - One event at a time, acknowledged only once its effect is committed. In a scope bound to the event's tenant, a `funnel.ProcessedEvents` row with the event's id and the Opportunity are written in one transaction, so a redelivered event finds its row and changes nothing. A posting already in the funnel keeps its Opportunity.
-- An unreadable event, or one that breaks a domain rule, goes to `funnel.posting-cataloged.dead`; any other failure, such as SQL Server restarting, puts the event back after 5 s. To look at the dead letters on the node, there is no management UI: `kubectl -n job-funnel exec rabbitmq-0 -- rabbitmqctl list_queues name messages`.
+- An unreadable event, or one that breaks a domain rule, goes to `funnel.posting-cataloged.dead` at once. Any other failure, such as SQL Server restarting, is retried with increasing delay, below.
 - Processing is a consumer span of the publication's trace, so a trace goes from Catalog's request to the Opportunity.
+
+### Retries and dead letters
+
+Every consuming service's queue `q` has delay queues and a dead-letter queue, declared by the consumer as it starts ([`RetryingConsumer`](../src/shared/JobFunnel.Messaging/RetryingConsumer.cs)). A message that fails is published, with a publisher confirm, to `q.retry.1`, where it waits 5 s, then is dead-lettered back to `q`; a second failure waits 30 s in `q.retry.2`, a third 5 minutes in `q.retry.3`. After a fourth failure, or at once for a message that can never be processed, it goes to `q.dead` and an `ERROR` log line names it and the reason. The header `job-funnel-attempts` counts the failures. One queue per delay keeps a short delay from waiting behind a long one.
+
+Each consumer counts its dead letters every 30 s as the gauge `job_funnel_dead_letter_messages{queue="q.dead"}`, and the alert **Messages were dead-lettered** fires while it is above 0.
+
+To look at them on the node, there being no management UI:
+
+```sh
+sudo k3s kubectl -n job-funnel exec rabbitmq-0 -- rabbitmqctl list_queues name messages
+sudo k3s kubectl -n job-funnel logs deploy/funnel-api | grep -i dead-lettered   # why, by message id
+```
+
+Once the cause is fixed, re-drive them: the chart enables the shovel plugin, and a shovel that deletes itself after moving what the queue holds puts them back in `q`, where they are processed again. A re-driven message keeps its count, so if it fails again it goes straight back to `q.dead`.
+
+```sh
+q=funnel.posting-cataloged
+sudo k3s kubectl -n job-funnel exec rabbitmq-0 -- rabbitmqctl set_parameter shovel "redrive-$q" \
+  "{\"src-uri\":\"amqp://\",\"src-queue\":\"$q.dead\",\"dest-uri\":\"amqp://\",\"dest-queue\":\"$q\",\"src-delete-after\":\"queue-length\"}"
+```
+
+To drop them instead: `rabbitmqctl purge_queue funnel.posting-cataloged.dead`. Both are checked by [`RetryTests`](../tests/funnel/JobFunnel.Funnel.ServiceTests/RetryTests.cs).
 
 Row-level security covers the outbox too. A tenant's session sees and writes only its own events, and the publisher's session, bound to no tenant, can read and mark every tenant's events but nothing else (`TenantIsolation.AddOutbox`).
 
@@ -97,13 +120,14 @@ To check it: call `https://<api host>/v1/opportunities`, then in Grafana Cloud's
 
 ## Alerts
 
-Three alerts reach the owner by e-mail through Grafana Alerting, as code in [`alerts/rules.json`](./alerts/rules.json):
+Four alerts reach the owner by e-mail through Grafana Alerting, as code in [`alerts/rules.json`](./alerts/rules.json):
 
 | Alert | Fires when | Resolves when |
 |---|---|---|
 | **Funnel API is down** | More than half of Synthetic Monitoring's probes of `https://<api host>/health` failed over 5 minutes, for 2 minutes, or the check reports nothing | The probes succeed again |
 | **SQL Server backup failed** | A step of the hourly backup failed in the last 65 minutes; the alert names the step (`backup` or `upload`), the database and the exit status | An hour after the failure |
 | **No SQL Server backup for over two hours** | No upload succeeded for 2 h 10 min: catches the CronJob not running and reports that never arrive | A backup succeeds |
+| **Messages were dead-lettered** | A consuming service's dead-letter queue holds a message ([Retries and dead letters](#retries-and-dead-letters)); the alert names the queue | The queue is empty: re-driven or purged |
 
 Each run of the backup job reports its outcome through Alloy, over OTLP/HTTP on port 4318 ([`charts/sql-server/files/report.sh`](./charts/sql-server/files/report.sh)): on success, the gauge `job_funnel_backup_last_success_timestamp_seconds`; on failure, `job_funnel_backup_failed` with the step and the status, and an `ERROR` log line in Loki under `{service_name="sql-server-backup"}`. A report that cannot be sent never fails the backup. Until Alloy is deployed, nothing reports, and the staleness alert fires once the rules exist; so apply them after Alloy.
 
@@ -125,7 +149,7 @@ It creates the folder **Job Funnel**, the e-mail contact point **Job Funnel owne
 ### Seeing, silencing and testing them
 
 - **See**: **Alerting → Alert rules**, folder Job Funnel, with each rule's state and history.
-- **Silence**: **Alerting → Silences → New silence**, with the matcher `service=funnel-api` or `service=sql-server-backup` and a duration, for planned work such as restoring the database.
+- **Silence**: **Alerting → Silences → New silence**, with the matcher `service=funnel-api`, `service=sql-server-backup` or `service=messaging` and a duration, for planned work such as restoring the database.
 - **Test the API alert**: edit the Synthetic Monitoring check's target to `https://<api host>/health-test`, which answers 404; within about 5 minutes the e-mail arrives. Put the target back, and the resolution e-mail follows.
 - **Test the backup alert**: run one backup of a database that does not exist, which fails its `backup` step, without retries:
 
@@ -142,6 +166,16 @@ json.dump(job, sys.stdout)' |
 ```
 
 The e-mail names the `backup` step and status 1 within a few minutes. Delete the job afterwards with `sudo k3s kubectl -n job-funnel delete job sql-server-backup-alert-test`; the alert resolves an hour later.
+
+- **Test the dead-letter alert**, and with it the retries and the re-drive: stop SQL Server, register a posting by hand in the web app, and wait. Funnel retries the event after 5 s, 30 s and 5 minutes, then dead-letters it, and the e-mail names `funnel.posting-cataloged.dead` within about a minute more. Start SQL Server again, re-drive the queue as [Retries and dead letters](#retries-and-dead-letters) says, and the posting's Opportunity appears; the alert resolves once the queue is empty.
+
+```sh
+sudo k3s kubectl -n job-funnel scale statefulset sql-server --replicas=0
+# register the posting, wait about 6 minutes for the e-mail, then:
+sudo k3s kubectl -n job-funnel scale statefulset sql-server --replicas=1
+```
+
+The Funnel API is unhealthy while SQL Server is stopped, so silence `service=funnel-api` for the test.
 
 ## HTTPS
 

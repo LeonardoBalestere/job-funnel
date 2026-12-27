@@ -23,4 +23,14 @@ public sealed class RabbitMqOptions
     /// How long the publisher waits before it looks at the outbox again, once it found it empty.
     /// </summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// How long a consumer's failed message waits before each retry; empty for the consumer's own.
+    /// </summary>
+    public IReadOnlyList<TimeSpan> RetryDelays { get; set; } = [];
+
+    /// <summary>
+    /// How often a consumer counts its dead letters, for the alert.
+    /// </summary>
+    public TimeSpan DeadLetterCountInterval { get; set; } = TimeSpan.FromSeconds(30);
 }

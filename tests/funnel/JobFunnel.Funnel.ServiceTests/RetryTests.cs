@@ -1,0 +1,185 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using JobFunnel.Messaging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Testcontainers.RabbitMq;
+
+namespace JobFunnel.Funnel.ServiceTests;
+
+/// <summary>
+/// A consuming service's failed messages are retried with increasing delay through delay queues,
+/// then dead-lettered, and its dead letters are counted for the alert (docs/architecture.md,
+/// Messaging). The consumer here fails on purpose, as often as each test says.
+/// </summary>
+[Collection(SharedBroker.Name)]
+public sealed class RetryTests(MessagingTests.Broker broker)
+{
+    private static readonly TimeSpan[] Delays = [TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(900)];
+
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    private sealed class FailingConsumer(string queue, Func<ReceivedMessage, int, Task> handle, IOptions<RabbitMqOptions> options)
+        : RetryingConsumer(options, TimeProvider.System, NullLogger.Instance)
+    {
+        private static readonly ActivitySource Source = new("JobFunnel.Funnel.ServiceTests.Retries");
+        private int _deliveries;
+
+        public ConcurrentQueue<(DateTimeOffset At, int PreviousAttempts)> Deliveries { get; } = new();
+
+        protected override string Queue => queue;
+
+        protected override IReadOnlyList<string> RoutingKeys => [queue];
+
+        protected override ActivitySource ActivitySource => Source;
+
+        protected override Task HandleAsync(ReceivedMessage message, CancellationToken cancellationToken)
+        {
+            Deliveries.Enqueue((DateTimeOffset.UtcNow, message.PreviousAttempts));
+            return handle(message, Interlocked.Increment(ref _deliveries));
+        }
+    }
+
+    private async Task<FailingConsumer> StartAsync(string queue, Func<ReceivedMessage, int, Task> handle)
+    {
+        var consumer = new FailingConsumer(queue, handle, Options.Create(new RabbitMqOptions
+        {
+            Host = "localhost",
+            Port = broker.Port,
+            UserName = RabbitMqBuilder.DefaultUsername,
+            Password = RabbitMqBuilder.DefaultPassword,
+            RetryDelays = Delays,
+            DeadLetterCountInterval = TimeSpan.FromMilliseconds(100),
+        }));
+        await consumer.StartAsync(Cancellation);
+        await broker.WaitForConsumerAsync(queue);
+        return consumer;
+    }
+
+    private static string NewQueue() => $"tests.retries-{Guid.NewGuid():N}";
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition, TimeSpan? within = null)
+    {
+        var deadline = DateTimeOffset.UtcNow + (within ?? TimeSpan.FromSeconds(15));
+        while (!await condition())
+        {
+            DateTimeOffset.UtcNow.ShouldBeLessThan(deadline, "the condition never held");
+            await Task.Delay(50, Cancellation);
+        }
+    }
+
+    [Fact]
+    public async Task A_message_that_keeps_failing_is_retried_with_increasing_delay_then_dead_lettered()
+    {
+        var queue = NewQueue();
+        using var consumer = await StartAsync(queue, (_, _) => throw new InvalidOperationException("Failing on purpose"));
+
+        await broker.PublishAsync(queue, "{}");
+
+        await WaitUntilAsync(async () => await broker.MessageCountAsync(RetryingConsumer.DeadLetterQueueOf(queue)) == 1);
+        var deliveries = consumer.Deliveries.ToArray();
+        deliveries.Select(d => d.PreviousAttempts).ShouldBe([0, 1, 2]);
+        var firstWait = deliveries[1].At - deliveries[0].At;
+        var secondWait = deliveries[2].At - deliveries[1].At;
+        firstWait.ShouldBeGreaterThanOrEqualTo(Delays[0] - TimeSpan.FromMilliseconds(50));
+        secondWait.ShouldBeGreaterThanOrEqualTo(Delays[1] - TimeSpan.FromMilliseconds(50));
+        secondWait.ShouldBeGreaterThan(firstWait);
+        (await broker.MessageCountAsync(queue)).ShouldBe(0u);
+        await consumer.StopAsync(Cancellation);
+    }
+
+    [Fact]
+    public async Task A_message_that_fails_then_passes_is_processed_once_and_not_dead_lettered()
+    {
+        var queue = NewQueue();
+        using var consumer = await StartAsync(queue, (_, delivery) =>
+            delivery == 1 ? throw new TimeoutException("Failing once on purpose") : Task.CompletedTask);
+
+        await broker.PublishAsync(queue, "{}");
+
+        await WaitUntilAsync(() => Task.FromResult(consumer.Deliveries.Count == 2));
+        await Task.Delay(Delays[1] * 2, Cancellation);
+        consumer.Deliveries.Count.ShouldBe(2);
+        (await broker.MessageCountAsync(RetryingConsumer.DeadLetterQueueOf(queue))).ShouldBe(0u);
+        await consumer.StopAsync(Cancellation);
+    }
+
+    [Fact]
+    public async Task An_undeliverable_message_is_dead_lettered_at_once()
+    {
+        var queue = NewQueue();
+        using var consumer = await StartAsync(queue, (_, _) => throw new UndeliverableMessageException("Unreadable on purpose"));
+
+        await broker.PublishAsync(queue, "{}", new Dictionary<string, object?> { [MessageNames.TenantHeader] = "tenant" });
+
+        await WaitUntilAsync(async () => await broker.MessageCountAsync(RetryingConsumer.DeadLetterQueueOf(queue)) == 1);
+        consumer.Deliveries.Count.ShouldBe(1);
+        await consumer.StopAsync(Cancellation);
+    }
+
+    [Fact]
+    public async Task Dead_letters_are_re_driven_to_the_queue_by_a_shovel_as_deploy_README_says()
+    {
+        var queue = NewQueue();
+        var deadLetterQueue = RetryingConsumer.DeadLetterQueueOf(queue);
+        var broken = true;
+        using var consumer = await StartAsync(queue, (_, _) =>
+            Volatile.Read(ref broken) ? throw new UndeliverableMessageException("Failing until fixed") : Task.CompletedTask);
+        await broker.PublishAsync(queue, "{}");
+        await WaitUntilAsync(async () => await broker.MessageCountAsync(deadLetterQueue) == 1);
+        Volatile.Write(ref broken, false);
+
+        // The chart enables the shovel plugin; the test's broker is the bare image.
+        (await broker.Container.ExecAsync(["rabbitmq-plugins", "enable", "rabbitmq_shovel"], Cancellation)).ExitCode.ShouldBe(0);
+        var shovel = $$"""{"src-uri":"amqp://","src-queue":"{{deadLetterQueue}}","dest-uri":"amqp://","dest-queue":"{{queue}}","src-delete-after":"queue-length"}""";
+        var redrive = await broker.Container.ExecAsync(["rabbitmqctl", "set_parameter", "shovel", $"redrive-{queue}", shovel], Cancellation);
+        redrive.ExitCode.ShouldBe(0, redrive.Stdout + redrive.Stderr);
+
+        await WaitUntilAsync(() => Task.FromResult(consumer.Deliveries.Count == 2));
+        (await broker.MessageCountAsync(deadLetterQueue)).ShouldBe(0u);
+        await consumer.StopAsync(Cancellation);
+    }
+
+    [Fact]
+    public async Task The_dead_letters_are_reported_for_the_alert()
+    {
+        var queue = NewQueue();
+        var deadLetterQueue = RetryingConsumer.DeadLetterQueueOf(queue);
+        using var consumer = await StartAsync(queue, (_, _) => throw new UndeliverableMessageException("Unreadable on purpose"));
+        await broker.PublishAsync(queue, "{}");
+        await broker.PublishAsync(queue, "{}");
+        await WaitUntilAsync(async () => await broker.MessageCountAsync(deadLetterQueue) == 2);
+
+        await WaitUntilAsync(() => Task.FromResult(DeadLetters(deadLetterQueue) == 2));
+        await consumer.StopAsync(Cancellation);
+    }
+
+    private static long? DeadLetters(string deadLetterQueue)
+    {
+        long? reported = null;
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == RetryingConsumer.MeterName && instrument.Name == RetryingConsumer.DeadLetterGauge)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "queue" && (string?)tag.Value == deadLetterQueue)
+                {
+                    reported = value;
+                }
+            }
+        });
+        listener.Start();
+        listener.RecordObservableInstruments();
+        return reported;
+    }
+}

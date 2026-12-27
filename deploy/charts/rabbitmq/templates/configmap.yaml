@@ -12,3 +12,7 @@ data:
     vm_memory_high_watermark.relative = {{ .Values.memoryHighWatermark }}
     # Only AMQP and the Prometheus metrics listen; there is no management UI.
     listeners.tcp.default = 5672
+  # The image's Prometheus plugin, and the shovel, which moves dead letters back to their queue
+  # (deploy/README.md, RabbitMQ). Read once, as the broker starts.
+  enabled_plugins: |
+    [rabbitmq_prometheus,rabbitmq_shovel].
