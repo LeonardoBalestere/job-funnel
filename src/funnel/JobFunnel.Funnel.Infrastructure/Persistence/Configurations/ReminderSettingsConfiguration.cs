@@ -18,5 +18,6 @@ internal sealed class ReminderSettingsConfiguration : IEntityTypeConfiguration<R
             .ValueGeneratedNever();
         builder.HasKey(s => s.TenantId);
         builder.Property(s => s.FollowUpDays);
+        builder.Property(s => s.NoResponseDays);
     }
 }

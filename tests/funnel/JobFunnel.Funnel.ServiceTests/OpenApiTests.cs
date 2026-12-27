@@ -79,6 +79,7 @@ public class OpenApiTests(FunnelService service)
             summary.ShouldContainKey(field);
         }
 
-        schemas["ReminderSettingsView"]!["properties"]!.AsObject().ShouldContainKey("followUpDays");
+        schemas["ReminderSettingsView"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["followUpDays", "noResponseDays"], ignoreOrder: true);
+        document["paths"]!["/v1/deadlines"]!["post"]!["responses"]!.AsObject().ShouldContainKey("403");
     }
 }

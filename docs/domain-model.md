@@ -168,7 +168,7 @@ One per tenant.
 4. Reopening a discarded opportunity returns it to the status it had before the discard and clears the discard reason. The discard is not voided.
 5. Discarding requires a reason.
 6. An opportunity is due for a follow-up when its status is `Applied` or `Interview` and `followUpDays` have passed since the later of entering that status and the last follow-up. Editing notes does not restart the period. A correction back to a status counts from when the opportunity first reached it in the transitions that still count (from the correction itself if it had only skipped past it); reopening a discarded opportunity enters its status again. Only `Applied` and `Interview` take a follow-up.
-7. The system discards an opportunity with reason `NoResponse` after `noResponseDays` in `Applied` without a transition. The owner can reopen it.
+7. The system discards an opportunity with reason `NoResponse` after `noResponseDays` in `Applied` without a transition. The owner can reopen it. The period counts from the latest transition; a follow-up is not one, so it does not postpone the discard. Processing the deadlines is idempotent and never runs for the demonstration tenant.
 8. The posting snapshot is updated only when the received posting version is greater than the stored one.
 9. When two postings are merged and both have an opportunity, the one further along survives and the other is discarded with reason `Duplicate`.
 10. The search agent has no operation over opportunities.

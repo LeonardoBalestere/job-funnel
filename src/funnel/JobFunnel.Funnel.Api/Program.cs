@@ -36,6 +36,7 @@ builder.Services.AddScoped<ChangeStatusHandler>();
 builder.Services.AddScoped<RecordFollowUpHandler>();
 builder.Services.AddScoped<ReadReminderSettingsHandler>();
 builder.Services.AddScoped<ChangeReminderSettingsHandler>();
+builder.Services.AddScoped<ProcessDeadlinesHandler>();
 builder.Services.AddFunnelHealthChecks();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {

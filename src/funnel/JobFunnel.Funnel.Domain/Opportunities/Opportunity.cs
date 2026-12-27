@@ -276,6 +276,34 @@ public sealed class Opportunity
     public DateTimeOffset? FollowUpDueAt(int followUpDays) =>
         FollowUpRule.DueAt(Status, StatusEnteredAt, LastFollowUpAt, followUpDays);
 
+    /// <summary>
+    /// When an Opportunity in <see cref="OpportunityStatus.Applied"/> runs out of the No-response
+    /// Period of <paramref name="noResponseDays"/>: that many days after its latest Transition.
+    /// Null in any other Status (Funnel rule 7). A Follow-up is not a Transition, so it does not
+    /// move the deadline.
+    /// </summary>
+    public DateTimeOffset? NoResponseDeadline(int noResponseDays)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(noResponseDays);
+        return Status == OpportunityStatus.Applied ? _transitions[^1].OccurredAt.AddDays(noResponseDays) : null;
+    }
+
+    /// <summary>
+    /// Discards the Opportunity for lack of response, as the system, when its No-response Period
+    /// has run out by <paramref name="at"/> (Funnel rule 7). False, changing nothing, otherwise. The
+    /// owner can reopen it as any other discard.
+    /// </summary>
+    public bool DiscardIfNoResponse(int noResponseDays, DateTimeOffset at)
+    {
+        if (NoResponseDeadline(noResponseDays) is not { } deadline || deadline > at)
+        {
+            return false;
+        }
+
+        Discard(Opportunities.DiscardReason.NoResponse, at, Actor.System);
+        return true;
+    }
+
     // The discard is the latest Transition of a discarded Opportunity: a Correction never reaches
     // one, since a discarded Opportunity is reopened before it is corrected.
     private OpportunityStatus StatusBeforeDiscard => _transitions[^1].FromStatus;

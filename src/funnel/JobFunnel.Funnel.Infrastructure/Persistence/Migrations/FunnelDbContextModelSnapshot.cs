@@ -216,6 +216,9 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     b.Property<int>("FollowUpDays")
                         .HasColumnType("int");
 
+                    b.Property<int>("NoResponseDays")
+                        .HasColumnType("int");
+
                     b.HasKey("TenantId");
 
                     b.ToTable("ReminderSettings", "funnel");

@@ -20,6 +20,34 @@ public class ReminderSettingsTests(FunnelService service)
         var settings = await FunnelApi.ReadReminderSettingsAsync(client);
 
         ((int?)settings["followUpDays"]).ShouldBe(7);
+        ((int?)settings["noResponseDays"]).ShouldBe(30);
+    }
+
+    [Fact]
+    public async Task The_owner_changes_the_no_response_period()
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+
+        using var response = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 7, ["noResponseDays"] = 45 });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var settings = await FunnelApi.ReadReminderSettingsAsync(client);
+        ((int?)settings["noResponseDays"]).ShouldBe(45);
+        ((int?)settings["followUpDays"]).ShouldBe(7);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(366)]
+    public async Task A_no_response_period_outside_a_day_to_a_year_is_refused(int days)
+    {
+        using var client = service.SignedInAs(Opportunities.NewTenant());
+
+        using var response = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 7, ["noResponseDays"] = days });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["errors"]!.AsObject().ShouldContainKey("noResponseDays");
+        ((int?)(await FunnelApi.ReadReminderSettingsAsync(client))["noResponseDays"]).ShouldBe(30);
     }
 
     [Fact]
@@ -33,7 +61,7 @@ public class ReminderSettingsTests(FunnelService service)
         using var client = service.SignedInAs(tenant);
         ((bool?)(await FunnelApi.FindAsync(client, opportunity.Id.ToString()))["followUpDue"]).ShouldBe(true);
 
-        using var response = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 14 });
+        using var response = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 14, ["noResponseDays"] = 30 });
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         ((int?)(await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["followUpDays"]).ShouldBe(14);
@@ -47,9 +75,9 @@ public class ReminderSettingsTests(FunnelService service)
     public async Task Changing_the_settings_again_replaces_them()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        using var first = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 14 });
+        using var first = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 14, ["noResponseDays"] = 30 });
 
-        using var second = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 3 });
+        using var second = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = 3, ["noResponseDays"] = 30 });
 
         second.StatusCode.ShouldBe(HttpStatusCode.OK);
         ((int?)(await FunnelApi.ReadReminderSettingsAsync(client))["followUpDays"]).ShouldBe(3);
@@ -62,7 +90,7 @@ public class ReminderSettingsTests(FunnelService service)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
 
-        using var response = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = days });
+        using var response = await FunnelApi.ReplaceReminderSettingsAsync(client, new JsonObject { ["followUpDays"] = days, ["noResponseDays"] = 30 });
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var problem = (await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!;
@@ -71,13 +99,15 @@ public class ReminderSettingsTests(FunnelService service)
     }
 
     [Fact]
-    public async Task The_follow_up_period_is_required()
+    public async Task Both_periods_are_required()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
 
         using var response = await FunnelApi.ReplaceReminderSettingsAsync(client, []);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var errors = (await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["errors"]!.AsObject();
+        errors.Select(e => e.Key).ShouldBe(["followUpDays", "noResponseDays"], ignoreOrder: true);
     }
 
     [Fact]
@@ -86,7 +116,7 @@ public class ReminderSettingsTests(FunnelService service)
         using var owner = service.SignedInAs(Opportunities.NewTenant());
         using var other = service.SignedInAs(Opportunities.NewTenant());
 
-        using var response = await FunnelApi.ReplaceReminderSettingsAsync(owner, new JsonObject { ["followUpDays"] = 21 });
+        using var response = await FunnelApi.ReplaceReminderSettingsAsync(owner, new JsonObject { ["followUpDays"] = 21, ["noResponseDays"] = 30 });
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         ((int?)(await FunnelApi.ReadReminderSettingsAsync(other))["followUpDays"]).ShouldBe(7);
@@ -100,7 +130,7 @@ public class ReminderSettingsTests(FunnelService service)
         using var anonymous = service.Factory.CreateClient();
 
         var settings = await FunnelApi.ReadReminderSettingsAsync(anonymous);
-        using var response = await FunnelApi.ReplaceReminderSettingsAsync(anonymous, new JsonObject { ["followUpDays"] = 1 });
+        using var response = await FunnelApi.ReplaceReminderSettingsAsync(anonymous, new JsonObject { ["followUpDays"] = 1, ["noResponseDays"] = 30 });
 
         ((int?)settings["followUpDays"]).ShouldBe(7);
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);

@@ -5,7 +5,7 @@ namespace JobFunnel.Funnel.Application.Reminders;
 /// <summary>
 /// The owner replaces the current tenant's Reminder Settings as a whole.
 /// </summary>
-public sealed record ChangeReminderSettings(int FollowUpDays);
+public sealed record ChangeReminderSettings(int FollowUpDays, int NoResponseDays);
 
 /// <summary>
 /// How a <see cref="ChangeReminderSettings"/> ended.
@@ -44,6 +44,15 @@ public sealed class ChangeReminderSettingsHandler(IReminderSettingsRepository re
         catch (DomainRuleException broken)
         {
             return new ReminderSettingsChange.RuleBroken("followUpDays", broken.Message);
+        }
+
+        try
+        {
+            settings.ChangeNoResponseDays(command.NoResponseDays);
+        }
+        catch (DomainRuleException broken)
+        {
+            return new ReminderSettingsChange.RuleBroken("noResponseDays", broken.Message);
         }
 
         await repository.SaveAsync(settings, cancellationToken);

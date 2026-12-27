@@ -10,6 +10,8 @@ public sealed class ReminderSettings
 {
     public const int DefaultFollowUpDays = 7;
 
+    public const int DefaultNoResponseDays = 30;
+
     /// <summary>
     /// The shortest and longest Period, in days, a setting accepts.
     /// </summary>
@@ -21,6 +23,7 @@ public sealed class ReminderSettings
     {
         TenantId = tenantId;
         FollowUpDays = DefaultFollowUpDays;
+        NoResponseDays = DefaultNoResponseDays;
     }
 
     // For the persistence layer.
@@ -36,6 +39,12 @@ public sealed class ReminderSettings
     public int FollowUpDays { get; private set; }
 
     /// <summary>
+    /// The No-response Period: days an Applied Opportunity may stay without any Transition before
+    /// Funnel discards it for lack of response.
+    /// </summary>
+    public int NoResponseDays { get; private set; }
+
+    /// <summary>
     /// The settings of a Tenant that never changed them.
     /// </summary>
     public static ReminderSettings Default(TenantId tenantId) => new(tenantId);
@@ -44,6 +53,12 @@ public sealed class ReminderSettings
     {
         EnsurePeriod(days, "follow-up period");
         FollowUpDays = days;
+    }
+
+    public void ChangeNoResponseDays(int days)
+    {
+        EnsurePeriod(days, "no-response period");
+        NoResponseDays = days;
     }
 
     private static void EnsurePeriod(int days, string name)
