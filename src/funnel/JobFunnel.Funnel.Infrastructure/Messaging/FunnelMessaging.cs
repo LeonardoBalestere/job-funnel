@@ -40,6 +40,7 @@ public static class FunnelMessaging
         {
             services.AddHostedService<OutboxPublisher>();
             services.AddSingleton<PostingCatalogedProcessor>();
+            services.AddScoped<Application.Opportunities.RecatalogPostingHandler>();
             services.AddHostedService<PostingCatalogedConsumer>();
         }
 

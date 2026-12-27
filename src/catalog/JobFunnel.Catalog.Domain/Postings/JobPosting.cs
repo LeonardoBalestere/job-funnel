@@ -19,6 +19,8 @@ public sealed class JobPosting
     public const int MaxTerms = 100;
     public const int MaxTermLength = 100;
 
+    private readonly List<string> _aliases;
+
     private JobPosting(TenantId tenantId, NormalizedLink link, JobPostingDetails details, DateTimeOffset at)
     {
         Id = link.PostingId;
@@ -27,7 +29,19 @@ public sealed class JobPosting
         Details = details;
         Version = 1;
         CatalogedAt = at;
+        _aliases = [];
         Cataloged = new PostingCataloged(Guid.CreateVersion7(at), tenantId, Id, Version, at, Link, details);
+    }
+
+    private JobPosting(TenantId tenantId, string id, IEnumerable<string> aliases, Uri link, JobPostingDetails details, int version, DateTimeOffset catalogedAt)
+    {
+        Id = id;
+        TenantId = tenantId;
+        Link = link;
+        Details = details;
+        Version = version;
+        CatalogedAt = catalogedAt;
+        _aliases = [.. aliases];
     }
 
     /// <summary>
@@ -41,7 +55,7 @@ public sealed class JobPosting
     /// Other ids that resolve to this posting, left by a merge or by a change in how ids are
     /// derived. A newly cataloged posting has none.
     /// </summary>
-    public IReadOnlyList<string> Aliases { get; } = [];
+    public IReadOnlyList<string> Aliases => _aliases;
 
     /// <summary>
     /// The Normalized Link.
@@ -50,15 +64,55 @@ public sealed class JobPosting
 
     public JobPostingDetails Details { get; }
 
-    public int Version { get; }
+    /// <summary>
+    /// Incremented on every change; carried by events, so a consumer keeps only the newest.
+    /// </summary>
+    public int Version { get; private set; }
 
     public DateTimeOffset CatalogedAt { get; }
 
     /// <summary>
-    /// The event that announces the posting, which Catalog publishes through its outbox when it
-    /// stores the posting.
+    /// The normalized company and title that duplicate detection compares (Catalog rule 3).
     /// </summary>
-    public PostingCataloged Cataloged { get; }
+    public string MatchKey => PostingMatch.KeyOf(Details.Company, Details.Title);
+
+    /// <summary>
+    /// The event that announces a newly cataloged posting, which Catalog publishes through its
+    /// outbox when it stores the posting; null for a posting loaded from storage.
+    /// </summary>
+    public PostingCataloged? Cataloged { get; }
+
+    /// <summary>
+    /// A stored posting, as the persistence layer loads it.
+    /// </summary>
+    public static JobPosting Restore(TenantId tenantId, string id, IEnumerable<string> aliases, Uri link, JobPostingDetails details, int version, DateTimeOffset catalogedAt) =>
+        new(tenantId, id, aliases, link, details, version, catalogedAt);
+
+    /// <summary>
+    /// Merges <paramref name="duplicate"/> into this posting (Catalog rule 4): its id and aliases
+    /// become this posting's aliases, so resubmitting its link changes nothing, and the new version
+    /// is announced with <c>PostingRecataloged</c>. This posting's content stays as it is.
+    /// </summary>
+    /// <exception cref="DomainRuleException">The two are the same posting, or of different tenants.</exception>
+    public PostingRecataloged Absorb(JobPosting duplicate, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(duplicate);
+        if (duplicate.TenantId != TenantId || duplicate.Id == Id || _aliases.Contains(duplicate.Id))
+        {
+            throw new DomainRuleException("A posting is merged only with another posting of the same tenant.");
+        }
+
+        foreach (var id in duplicate.Aliases.Prepend(duplicate.Id))
+        {
+            if (id != Id && !_aliases.Contains(id))
+            {
+                _aliases.Add(id);
+            }
+        }
+
+        Version++;
+        return new PostingRecataloged(Guid.CreateVersion7(at), TenantId, Id, Version, at, Link, Details, [.. _aliases]);
+    }
 
     /// <summary>
     /// Catalogs a Job Posting found at <paramref name="link"/>.
@@ -184,3 +238,17 @@ public sealed record PostingCataloged(
     DateTimeOffset OccurredAt,
     Uri Link,
     JobPostingDetails Posting);
+
+/// <summary>
+/// A Job Posting changed, after a duplicate merge or a taxonomy change: its whole snapshot again,
+/// with its aliases, so a consumer holding one of them knows it now means this posting.
+/// </summary>
+public sealed record PostingRecataloged(
+    Guid Id,
+    TenantId TenantId,
+    string PostingId,
+    int PostingVersion,
+    DateTimeOffset OccurredAt,
+    Uri Link,
+    JobPostingDetails Posting,
+    IReadOnlyList<string> Aliases);

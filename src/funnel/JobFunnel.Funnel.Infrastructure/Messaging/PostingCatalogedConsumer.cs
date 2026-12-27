@@ -12,7 +12,7 @@ using RabbitMQ.Client.Events;
 namespace JobFunnel.Funnel.Infrastructure.Messaging;
 
 /// <summary>
-/// Consumes Catalog's <c>PostingCataloged</c> from Funnel's own durable queue, one event at a time
+/// Consumes Catalog's <c>PostingCataloged</c> and <c>PostingRecataloged</c> from Funnel's own durable queue, one event at a time
 /// with manual acknowledgement, and puts each posting into its tenant's funnel
 /// (<see cref="PostingCatalogedProcessor"/>). Funnel rule 1: this is how an Opportunity is created.
 /// </summary>
@@ -101,6 +101,9 @@ internal sealed partial class PostingCatalogedConsumer(
             },
             cancellationToken: cancellationToken);
         await channel.QueueBindAsync(Queue, EventMessages.Exchange, PostingCatalogedEvent.RoutingKey, cancellationToken: cancellationToken);
+        // The same queue takes PostingRecataloged, so a merge is never applied before the
+        // PostingCataloged events published before it.
+        await channel.QueueBindAsync(Queue, EventMessages.Exchange, PostingCatalogedEvent.RecatalogedRoutingKey, cancellationToken: cancellationToken);
         await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
@@ -141,7 +144,8 @@ internal sealed partial class PostingCatalogedConsumer(
 
         try
         {
-            var outcome = await processor.ProcessAsync(cataloged, cancellationToken);
+            var recataloged = delivery.RoutingKey == PostingCatalogedEvent.RecatalogedRoutingKey;
+            var outcome = await processor.ProcessAsync(cataloged, recataloged, cancellationToken);
             activity?.SetTag("job_funnel.outcome", outcome.ToString());
             LogProcessed(logger, cataloged.Id, cataloged.PostingId, outcome);
             await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, cancellationToken);

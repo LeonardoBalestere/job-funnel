@@ -23,6 +23,9 @@ tests:
             - path: /v1/postings
               pathType: Prefix
               backend: { service: { name: catalog-api, port: { name: http } } }
+            - path: /v1/duplicate-candidates
+              pathType: Prefix
+              backend: { service: { name: catalog-api, port: { name: http } } }
             - path: /mcp
               pathType: Prefix
               backend: { service: { name: catalog-api, port: { name: http } } }

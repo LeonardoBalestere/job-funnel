@@ -23,10 +23,14 @@ public static class EventMessages
 
     public const string PostingCatalogedType = "PostingCataloged";
 
+    public const string PostingRecatalogedType = "PostingRecataloged";
+
     /// <summary>
     /// Routing keys are <c>&lt;producer&gt;.&lt;event&gt;</c>.
     /// </summary>
     public const string PostingCatalogedRoutingKey = "catalog.posting-cataloged";
+
+    public const string PostingRecatalogedRoutingKey = "catalog.posting-recataloged";
 
     public static JsonSerializerOptions JsonOptions { get; } = new(JsonSerializerDefaults.Web)
     {
@@ -36,19 +40,26 @@ public static class EventMessages
     public static string RoutingKeyFor(string type) => type switch
     {
         PostingCatalogedType => PostingCatalogedRoutingKey,
+        PostingRecatalogedType => PostingRecatalogedRoutingKey,
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Catalog publishes no such event."),
     };
 
-    internal static OutboxDocument ToOutboxDocument(PostingCataloged cataloged)
+    internal static OutboxDocument ToOutboxDocument(PostingCataloged cataloged) =>
+        ToOutboxDocument(PostingCatalogedType, cataloged.TenantId.Value, cataloged.OccurredAt, PostingCatalogedMessage.From(cataloged));
+
+    internal static OutboxDocument ToOutboxDocument(PostingRecataloged recataloged) =>
+        ToOutboxDocument(PostingRecatalogedType, recataloged.TenantId.Value, recataloged.OccurredAt, PostingCatalogedMessage.From(recataloged));
+
+    private static OutboxDocument ToOutboxDocument(string type, Guid tenantId, DateTimeOffset occurredAt, PostingCatalogedMessage message)
     {
         var activity = Activity.Current;
         return new OutboxDocument
         {
-            Id = cataloged.Id,
-            TenantId = cataloged.TenantId.Value,
-            Type = PostingCatalogedType,
-            Payload = JsonSerializer.Serialize(PostingCatalogedMessage.From(cataloged), JsonOptions),
-            OccurredAt = cataloged.OccurredAt.UtcDateTime,
+            Id = message.Id,
+            TenantId = tenantId,
+            Type = type,
+            Payload = JsonSerializer.Serialize(message, JsonOptions),
+            OccurredAt = occurredAt.UtcDateTime,
             TraceParent = activity?.IdFormat == ActivityIdFormat.W3C ? activity.Id : null,
             TraceState = activity?.TraceStateString,
         };
@@ -56,7 +67,8 @@ public static class EventMessages
 }
 
 /// <summary>
-/// The body of <c>PostingCataloged</c>: the posting's whole snapshot.
+/// The body of <c>PostingCataloged</c> and of <c>PostingRecataloged</c>: the posting's whole
+/// snapshot; <c>PostingRecataloged</c> adds the posting's aliases.
 /// </summary>
 public sealed record PostingCatalogedMessage(
     Guid Id,
@@ -77,18 +89,32 @@ public sealed record PostingCatalogedMessage(
     int? FitScore,
     string? FitReason,
     DateOnly? PublishedAt,
-    IReadOnlyList<string> Terms)
+    IReadOnlyList<string> Terms,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Aliases = null)
 {
-    internal static PostingCatalogedMessage From(PostingCataloged cataloged)
+    internal static PostingCatalogedMessage From(PostingCataloged cataloged) =>
+        From(cataloged.Id, cataloged.TenantId, cataloged.OccurredAt, cataloged.PostingId, cataloged.PostingVersion, cataloged.Link, cataloged.Posting, aliases: null);
+
+    internal static PostingCatalogedMessage From(PostingRecataloged recataloged) =>
+        From(recataloged.Id, recataloged.TenantId, recataloged.OccurredAt, recataloged.PostingId, recataloged.PostingVersion, recataloged.Link, recataloged.Posting, recataloged.Aliases);
+
+    private static PostingCatalogedMessage From(
+        Guid id,
+        Domain.Tenancy.TenantId tenantId,
+        DateTimeOffset occurredAt,
+        string postingId,
+        int postingVersion,
+        Uri link,
+        JobPostingDetails posting,
+        IReadOnlyList<string>? aliases)
     {
-        var posting = cataloged.Posting;
         return new(
-            cataloged.Id,
-            cataloged.TenantId.Value,
-            cataloged.OccurredAt,
-            cataloged.PostingId,
-            cataloged.PostingVersion,
-            cataloged.Link,
+            id,
+            tenantId.Value,
+            occurredAt,
+            postingId,
+            postingVersion,
+            link,
             posting.Title,
             posting.Company,
             posting.Location,
@@ -101,6 +127,7 @@ public sealed record PostingCatalogedMessage(
             posting.FitScore,
             posting.FitReason,
             posting.PublishedAt,
-            posting.Terms);
+            posting.Terms,
+            aliases);
     }
 }

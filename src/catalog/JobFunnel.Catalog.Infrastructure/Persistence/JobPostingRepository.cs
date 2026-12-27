@@ -1,5 +1,6 @@
 using System.Globalization;
 using JobFunnel.Catalog.Application.Postings;
+using JobFunnel.Catalog.Domain.Duplicates;
 using JobFunnel.Catalog.Domain.Postings;
 using JobFunnel.Catalog.Domain.Tenancy;
 using JobFunnel.Catalog.Infrastructure.Messaging;
@@ -13,9 +14,10 @@ namespace JobFunnel.Catalog.Infrastructure.Persistence;
 /// </summary>
 internal sealed class JobPostingRepository(CatalogDatabase database) : IJobPostingRepository
 {
-    public async Task<bool> TryAddAsync(JobPosting posting, CancellationToken cancellationToken)
+    public async Task<bool> TryAddAsync(JobPosting posting, DuplicateCandidate? duplicate, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(posting);
+        var cataloged = posting.Cataloged ?? throw new ArgumentException("Only a newly cataloged posting is added.", nameof(posting));
         using var session = await database.Client.StartSessionAsync(cancellationToken: cancellationToken);
         try
         {
@@ -23,7 +25,12 @@ internal sealed class JobPostingRepository(CatalogDatabase database) : IJobPosti
                 async (transaction, token) =>
                 {
                     await database.Postings.InsertOneAsync(transaction, ToDocument(posting), cancellationToken: token);
-                    await database.Outbox.InsertOneAsync(transaction, EventMessages.ToOutboxDocument(posting.Cataloged), cancellationToken: token);
+                    await database.Outbox.InsertOneAsync(transaction, EventMessages.ToOutboxDocument(cataloged), cancellationToken: token);
+                    if (duplicate is not null)
+                    {
+                        await database.DuplicateCandidates.InsertOneAsync(transaction, DuplicateCandidateRepository.ToDocument(duplicate), cancellationToken: token);
+                    }
+
                     return true;
                 },
                 cancellationToken: cancellationToken);
@@ -49,6 +56,47 @@ internal sealed class JobPostingRepository(CatalogDatabase database) : IJobPosti
         return [.. known.SelectMany(p => (p.Aliases ?? []).Prepend(p.PostingId))];
     }
 
+    public async Task<JobPosting?> FindAsync(TenantId tenant, string postingId, CancellationToken cancellationToken)
+    {
+        var document = await database.Postings
+            .Find(p => p.TenantId == tenant.Value && p.PostingId == postingId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return document is null ? null : FromDocument(document);
+    }
+
+    public async Task<JobPosting?> FindMatchAsync(TenantId tenant, string matchKey, string excludingId, CancellationToken cancellationToken)
+    {
+        var document = await database.Postings
+            .Find(p => p.TenantId == tenant.Value && p.MatchKey == matchKey && p.PostingId != excludingId)
+            .SortBy(p => p.CatalogedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        return document is null ? null : FromDocument(document);
+    }
+
+    internal static JobPosting FromDocument(JobPostingDocument document) => JobPosting.Restore(
+        new TenantId(document.TenantId),
+        document.PostingId,
+        document.Aliases ?? [],
+        new Uri(document.Link),
+        new JobPostingDetails
+        {
+            Title = document.Title,
+            Company = document.Company,
+            Location = document.Location,
+            WorkMode = document.WorkMode,
+            Level = document.Level,
+            International = document.International,
+            SalaryText = document.SalaryText,
+            Channel = document.Channel,
+            Origin = document.Origin,
+            FitScore = document.FitScore,
+            FitReason = document.FitReason,
+            PublishedAt = document.PublishedAt is { } published ? DateOnly.ParseExact(published, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
+            Terms = document.Terms ?? [],
+        },
+        document.Version,
+        new DateTimeOffset(DateTime.SpecifyKind(document.CatalogedAt, DateTimeKind.Utc)));
+
     private static JobPostingDocument ToDocument(JobPosting posting) => new()
     {
         TenantId = posting.TenantId.Value,
@@ -70,5 +118,6 @@ internal sealed class JobPostingRepository(CatalogDatabase database) : IJobPosti
         PublishedAt = posting.Details.PublishedAt?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         Terms = [.. posting.Details.Terms],
         CatalogedAt = posting.CatalogedAt.UtcDateTime,
+        MatchKey = posting.MatchKey,
     };
 }

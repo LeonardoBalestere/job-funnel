@@ -54,10 +54,10 @@ ingress:
   # The API's public host name, shared with the Funnel API, which answers every other path of it.
   # Required when the ingress is enabled.
   host: ""
-  # Catalog's paths on the host: its API, the search agent's MCP server and that server's protected
-  # resource metadata. The longer path wins in Traefik, so these reach Catalog and the rest reaches
-  # Funnel.
-  paths: [/v1/postings, /mcp, /.well-known/oauth-protected-resource]
+  # Catalog's paths on the host: its API (postings and duplicate candidates), the search agent's MCP
+  # server and that server's protected resource metadata. The longer path wins in Traefik, so these
+  # reach Catalog and the rest reaches Funnel.
+  paths: [/v1/postings, /v1/duplicate-candidates, /mcp, /.well-known/oauth-protected-resource]
   # The Secret with the host's certificate, which the Funnel API's ingress obtains. Empty: no TLS.
   tlsSecretName: ""
   # Serves the paths over HTTPS only; the Funnel API's ingress redirects HTTP for the whole host.

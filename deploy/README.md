@@ -6,7 +6,7 @@ A merge to `main` puts the Funnel API, and then Catalog's API and worker, live o
 |---|---|
 | [`charts/funnel-api/`](./charts/funnel-api) | The Funnel API: Deployment, Service, Ingress and the HTTP-to-HTTPS redirect |
 | [`charts/platform/`](./charts/platform) | What every service shares on top of cert-manager: the Let's Encrypt `ClusterIssuer` |
-| [`charts/catalog-api/`](./charts/catalog-api), [`charts/catalog-worker/`](./charts/catalog-worker) | Catalog's API, on the API host's `/v1/postings`, and its worker, which publishes Catalog's outbox |
+| [`charts/catalog-api/`](./charts/catalog-api), [`charts/catalog-worker/`](./charts/catalog-worker) | Catalog's API, on the API host's `/v1/postings` and `/v1/duplicate-candidates`, and its worker, which publishes Catalog's outbox |
 | [`charts/rabbitmq/`](./charts/rabbitmq), [`charts/mongodb/`](./charts/mongodb) | RabbitMQ, the broker, and MongoDB, Catalog's data store, as a replica set of one member; each a single-pod StatefulSet on a persistent volume |
 | [`charts/sql-server/`](./charts/sql-server) | SQL Server Express, Funnel's data store, as a single-pod StatefulSet on a persistent volume, and its hourly backup to S3 |
 | [`environments/single-node/`](./environments/single-node) | The values of the single-node cluster, one file per release. The managed cluster (ADR 0010) gets its own directory |
@@ -157,7 +157,7 @@ The deployment generates the `mongodb-credentials` Secret on the node the first 
 
 ## Catalog
 
-Catalog runs as two processes from the same projects (ADR 0002): `catalog-api`, which owns `/v1/postings` on the API host (the longer path wins in Traefik, so the rest of the host still reaches the Funnel API, whose certificate it shares), and `catalog-worker`, which publishes Catalog's outbox. Each is limited to 256 MiB, like the Funnel API. The API rolls out like the Funnel API; the worker is one pod, replaced with `Recreate`, so two publishers never race for the same documents.
+Catalog runs as two processes from the same projects (ADR 0002): `catalog-api`, which owns `/v1/postings` and `/v1/duplicate-candidates` on the API host (the longer path wins in Traefik, so the rest of the host still reaches the Funnel API, whose certificate it shares), and `catalog-worker`, which publishes Catalog's outbox. Each is limited to 256 MiB, like the Funnel API. The API rolls out like the Funnel API; the worker is one pod, replaced with `Recreate`, so two publishers never race for the same documents.
 
 - Registering a posting writes it to `catalog.postings` and its `PostingCataloged` to `catalog.outbox` in one transaction, with the request's trace context; both carry the tenant, and the posting is unique per tenant by the id its link gives it, so registering a link again changes nothing and answers 200.
 - The worker sends unpublished events, oldest first, to `job-funnel.events` with routing key `catalog.posting-cataloged`, with the same confirms, headers and retries as Funnel's publisher. The event carries the whole posting.

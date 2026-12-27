@@ -19,6 +19,12 @@ public interface IOpportunityRepository
     Task<Guid?> FindIdByPostingAsync(string postingId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The tenant's Opportunities for any of the Job Postings <paramref name="postingIds"/>, with
+    /// their Transitions.
+    /// </summary>
+    Task<IReadOnlyList<Opportunity>> FindByPostingsAsync(IReadOnlyCollection<string> postingIds, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The tenant's Opportunities in Applied whose latest Transition is no later than
     /// <paramref name="cutoff"/>, with their Transitions.
     /// </summary>
