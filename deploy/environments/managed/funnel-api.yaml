@@ -1,0 +1,21 @@
+# Funnel's API on the on-demand EKS cluster that serves only the demonstration (#79). The deployment adds the image, the host
+# and the secrets' checksum.
+ingress:
+  # Traefik, which the deployment installs behind an AWS load balancer (deploy/managed/deploy.sh).
+  className: traefik
+  clusterIssuer: letsencrypt
+  redirectToHttps: true
+
+secrets:
+  # Created by the deployment from the parameters under /job-funnel-demo/funnel-api.
+  name: funnel-api-parameters
+
+env:
+  # Alloy is not deployed here: the demonstration's telemetry is dropped.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=managed,service.namespace=job-funnel
+
+messaging:
+  # The broker of this cluster (rabbitmq.yaml), with the credentials the deployment generates.
+  host: rabbitmq
+  credentialsSecret: rabbitmq-credentials

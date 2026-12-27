@@ -1,0 +1,21 @@
+# Catalog's worker on the on-demand EKS cluster that serves only the demonstration (#79). The deployment adds the image and the
+# secrets' checksum.
+secrets:
+  # Created by the deployment from the parameters under /job-funnel-demo/catalog-worker.
+  name: catalog-worker-parameters
+
+env:
+  # Alloy is not deployed here: the demonstration's telemetry is dropped.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=managed,service.namespace=job-funnel
+
+database:
+  # The replica set of this cluster (mongodb.yaml), with Catalog's user, which the deployment
+  # generates.
+  host: mongodb
+  credentialsSecret: mongodb-credentials
+
+messaging:
+  # The broker of this cluster (rabbitmq.yaml), with the credentials the deployment generates.
+  host: rabbitmq
+  credentialsSecret: rabbitmq-credentials

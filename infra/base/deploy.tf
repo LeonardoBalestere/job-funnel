@@ -9,6 +9,10 @@ locals {
   github_owner     = split("/", var.github_repository)[0]
   github_name      = split("/", var.github_repository)[1]
   github_oidc_repo = "${local.github_owner}@${var.github_repository_ids.owner}/${local.github_name}@${var.github_repository_ids.repository}"
+
+  # The on-demand EKS cluster's name (infra/managed's default) and the demonstration's host name.
+  managed_cluster_name = "job-funnel-demo"
+  demo_api_hostname    = "demo.${var.api_hostname}"
 }
 
 # One provider per account and URL. If the account already has it, import it; see infra/README.md.
@@ -92,6 +96,38 @@ resource "aws_iam_role_policy" "deploy" {
         Effect   = "Allow"
         Action   = "ssm:GetCommandInvocation"
         Resource = "*"
+      },
+      {
+        # The on-demand EKS cluster (#79, infra/managed), deployed only when the owner runs the
+        # managed-cluster workflow: the cluster, the demonstration's parameters, its one host name.
+        Sid      = "FindTheManagedCluster"
+        Effect   = "Allow"
+        Action   = "eks:DescribeCluster"
+        Resource = "arn:${data.aws_partition.current.partition}:eks:${var.region}:${data.aws_caller_identity.current.account_id}:cluster/${local.managed_cluster_name}"
+      },
+      {
+        Sid      = "ReadTheDemonstrationParameters"
+        Effect   = "Allow"
+        Action   = ["ssm:GetParametersByPath", "ssm:GetParameter"]
+        Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${local.managed_cluster_name}/*"
+      },
+      {
+        Sid      = "FindTheZone"
+        Effect   = "Allow"
+        Action   = "route53:ListHostedZonesByName"
+        Resource = "*"
+      },
+      {
+        Sid      = "PointTheDemonstrationHostName"
+        Effect   = "Allow"
+        Action   = "route53:ChangeResourceRecordSets"
+        Resource = data.aws_route53_zone.owner.arn
+        Condition = {
+          "ForAllValues:StringEquals" = {
+            "route53:ChangeResourceRecordSetsNormalizedRecordNames" = [local.demo_api_hostname]
+            "route53:ChangeResourceRecordSetsRecordTypes"           = ["CNAME"]
+          }
+        }
       },
       {
         # Each merge's reminders image becomes the function's code (reminders.tf), once it exists.

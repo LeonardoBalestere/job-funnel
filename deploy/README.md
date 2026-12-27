@@ -312,6 +312,10 @@ It answers with what it did, for example `{"discarded":0,"due":2,"sent":true}`.
 
 To change the schedule, set `reminders.schedule` (an EventBridge Scheduler expression, such as `cron(30 7 ? * MON-FRI *)` for 07:30 on weekdays) and `schedule_timezone`, then apply `infra/base`. To turn the function off, set `reminders = null` and apply. That deletes the function, the schedule, its client and the SES identities.
 
+## The managed cluster on demand
+
+An EKS cluster for demonstrations, running the same charts with [`environments/managed`](./environments/managed) and only the demonstration tenant. A merge never deploys to it: the **Managed cluster** workflow does, when started by hand. The cost, and the steps to bring it up and tear it down, are in [`managed/README.md`](./managed/README.md).
+
 ## Redis
 
 Redis 8 runs as the `redis` Deployment from [`charts/redis`](./charts/redis), one pod replaced with `Recreate`, with no volume and persistence turned off: a restart or an upgrade starts with an empty cache and loses nothing else. It requests and is limited to 256 MiB, with `maxmemory` at 128 MB and `allkeys-lru` eviction ([`recovery.md`](./recovery.md#headroom-for-phase-2)). Its password is generated on the node the first time, in the Secret `redis-credentials`, as RabbitMQ's; Kubernetes passes it to `--requirepass` and into Dashboard's connection string. The probes are TCP checks, since `redis-cli` would need the password on its command line.

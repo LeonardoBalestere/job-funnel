@@ -52,3 +52,8 @@ output "search_agent_connector" {
   }
 }
 
+
+output "demo_api_hostname" {
+  description = "The on-demand EKS cluster's host name (infra/managed), which the deploy role may point at its load balancer."
+  value       = local.demo_api_hostname
+}

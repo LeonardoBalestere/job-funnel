@@ -16,6 +16,7 @@ mock_data "aws_partition" {
 mock_data "aws_route53_zone" {
   defaults = {
     zone_id = "Z0123456789EXAMPLE"
+    arn     = "arn:aws:route53:::hostedzone/Z0123456789EXAMPLE"
   }
 }
 

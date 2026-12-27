@@ -1,0 +1,75 @@
+name: Managed cluster
+
+# Deploys to, or empties, the on-demand EKS cluster (#79, infra/managed). Only by hand, from main:
+# a merge never deploys here, and the deploy role trusts only main. The cluster itself is created
+# and destroyed with Terraform from the owner's machine; see deploy/managed/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: deploy the services, or empty the cluster before terraform destroy
+        type: choice
+        options: [deploy, teardown]
+        default: deploy
+      image_tag:
+        description: the commit whose images to deploy; main's latest when empty
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: managed-cluster
+  cancel-in-progress: false
+
+jobs:
+  managed:
+    name: ${{ inputs.action }} the managed cluster
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      # The OIDC token the deploy role is assumed with.
+      id-token: write
+
+    env:
+      CLUSTER_NAME: job-funnel-demo
+      IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      # The demonstration's host name, which the deploy role may point (infra/base/deploy.tf).
+      API_HOSTNAME: demo.${{ vars.API_HOSTNAME }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Assume the deploy role
+        run: |
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::$token"
+          read -r key_id secret session < <(aws sts assume-role-with-web-identity \
+            --role-arn "$AWS_DEPLOY_ROLE_ARN" \
+            --role-session-name "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --web-identity-token "$token" \
+            --duration-seconds 3600 \
+            --query 'Credentials.[AccessKeyId, SecretAccessKey, SessionToken]' --output text)
+          echo "::add-mask::$secret"
+          echo "::add-mask::$session"
+          {
+            echo "AWS_ACCESS_KEY_ID=$key_id"
+            echo "AWS_SECRET_ACCESS_KEY=$secret"
+            echo "AWS_SESSION_TOKEN=$session"
+            echo "AWS_DEFAULT_REGION=$AWS_REGION"
+          } >>"$GITHUB_ENV"
+
+      - name: Deploy
+        if: inputs.action == 'deploy'
+        run: deploy/managed/deploy.sh
+
+      - name: Empty the cluster
+        if: inputs.action == 'teardown'
+        run: deploy/managed/teardown.sh
