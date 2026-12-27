@@ -39,6 +39,37 @@ internal static class TenantIsolation
                 ADD BLOCK PREDICATE security.TenantPredicate(TenantId) ON {table} AFTER UPDATE;
             """);
 
+    /// <summary>
+    /// The outbox's predicates: a session bound to a tenant sees and writes only that tenant's
+    /// events, as with every table, and the outbox publisher's session
+    /// (<see cref="OutboxPublisherSession"/>), bound to no tenant, reads and marks every tenant's.
+    /// Only a tenant's session inserts.
+    /// </summary>
+    public static void AddOutbox(MigrationBuilder migrationBuilder, string table)
+    {
+        migrationBuilder.Sql($"""
+            CREATE FUNCTION security.OutboxPredicate(@TenantId uniqueidentifier)
+            RETURNS TABLE
+            WITH SCHEMABINDING
+            AS RETURN
+                SELECT 1 AS Allowed
+                WHERE @TenantId = CAST(SESSION_CONTEXT(N'{TenantSession.Key}') AS uniqueidentifier)
+                   OR CAST(SESSION_CONTEXT(N'{OutboxPublisherSession.Key}') AS bit) = 1;
+            """);
+        migrationBuilder.Sql($"""
+            ALTER SECURITY POLICY {PolicyName}
+                ADD FILTER PREDICATE security.OutboxPredicate(TenantId) ON {table},
+                ADD BLOCK PREDICATE security.TenantPredicate(TenantId) ON {table} AFTER INSERT,
+                ADD BLOCK PREDICATE security.OutboxPredicate(TenantId) ON {table} AFTER UPDATE;
+            """);
+    }
+
+    public static void DropOutbox(MigrationBuilder migrationBuilder, string table)
+    {
+        DropTable(migrationBuilder, table);
+        migrationBuilder.Sql("DROP FUNCTION security.OutboxPredicate;");
+    }
+
     public static void DropTable(MigrationBuilder migrationBuilder, string table) =>
         migrationBuilder.Sql($"""
             ALTER SECURITY POLICY {PolicyName}

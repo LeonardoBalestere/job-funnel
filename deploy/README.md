@@ -1,19 +1,22 @@
 # Deployment
 
-A merge to `main` puts the Funnel API live on the single-node k3s cluster of [ADR 0010](../docs/adr/0010-single-node-k3s-with-in-cluster-data-stores.md). There is one environment and no staging.
+A merge to `main` puts the Funnel API, and then Catalog's API and worker, live on the single-node k3s cluster of [ADR 0010](../docs/adr/0010-single-node-k3s-with-in-cluster-data-stores.md). There is one environment and no staging.
 
 | Path | What it holds |
 |---|---|
 | [`charts/funnel-api/`](./charts/funnel-api) | The Funnel API: Deployment, Service, Ingress and the HTTP-to-HTTPS redirect |
 | [`charts/platform/`](./charts/platform) | What every service shares on top of cert-manager: the Let's Encrypt `ClusterIssuer` |
+| [`charts/catalog-api/`](./charts/catalog-api), [`charts/catalog-worker/`](./charts/catalog-worker) | Catalog's API, on the API host's `/v1/postings`, and its worker, which publishes Catalog's outbox |
+| [`charts/rabbitmq/`](./charts/rabbitmq), [`charts/mongodb/`](./charts/mongodb) | RabbitMQ, the broker, and MongoDB, Catalog's data store, as a replica set of one member; each a single-pod StatefulSet on a persistent volume |
 | [`charts/sql-server/`](./charts/sql-server) | SQL Server Express, Funnel's data store, as a single-pod StatefulSet on a persistent volume, and its hourly backup to S3 |
 | [`environments/single-node/`](./environments/single-node) | The values of the single-node cluster, one file per release. The managed cluster (ADR 0010) gets its own directory |
 | [`pipeline/deploy.sh`](./pipeline/deploy.sh) | Runs in the pipeline: sends the deployment to the node and waits for it |
 | [`node/deploy.sh`](./node/deploy.sh) | Runs on the node: installs Helm, deploys cert-manager, the platform and SQL Server, copies the secrets, deploys the service |
 | [`restore/restore.sh`](./restore/restore.sh), [`node/restore.sh`](./node/restore.sh) | Restore SQL Server's database from its backups; see [`backups.md`](./backups.md) |
+| [`alerts/`](./alerts) | The owner's alerts in Grafana Cloud and the script that applies them; see [Alerts](#alerts) |
 | [`recovery/recovery.sh`](./recovery/recovery.sh), [`node/recovery.sh`](./node/recovery.sh) | The recovery drill, which interrupts the node on purpose, and the measurement of its memory; see [`recovery.md`](./recovery.md) |
 
-The image is built from [`src/funnel/JobFunnel.Funnel.Api/Dockerfile`](../src/funnel/JobFunnel.Funnel.Api/Dockerfile): a chiseled ASP.NET runtime, with no shell, running as a non-root user.
+The images are built from [`src/funnel/JobFunnel.Funnel.Api/Dockerfile`](../src/funnel/JobFunnel.Funnel.Api/Dockerfile), [`src/catalog/JobFunnel.Catalog.Api/Dockerfile`](../src/catalog/JobFunnel.Catalog.Api/Dockerfile) and [`src/catalog/JobFunnel.Catalog.Worker/Dockerfile`](../src/catalog/JobFunnel.Catalog.Worker/Dockerfile): a chiseled ASP.NET runtime, with no shell, running as a non-root user.
 
 ## What happens on a merge
 
@@ -23,7 +26,7 @@ The `Funnel API image and deployment` job of the [CI workflow](../.github/workfl
 2. The job exchanges its GitHub OIDC token for the deploy role ([`infra/base/deploy.tf`](../infra/base/deploy.tf)). The role trusts only this repository's `main` branch, and no AWS keys are stored anywhere.
 3. The image is pushed to `job-funnel/funnel-api` in ECR, tagged with the commit. Tags are immutable; a re-run finds the image already there and does not push it again.
 4. [`pipeline/deploy.sh`](./pipeline/deploy.sh) finds the node by its tag and sends it, through Systems Manager Run Command, a script that carries this commit's charts, values and [`node/deploy.sh`](./node/deploy.sh) inline. The cluster's API is never exposed.
-5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
+5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); Grafana Alloy is deployed once its Grafana Cloud parameters exist ([Observability](#observability)); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); RabbitMQ likewise, with credentials generated on the node the first time ([RabbitMQ](#rabbitmq)); MongoDB likewise, after which its bootstrap initiates the replica set and creates Catalog's user if they are missing ([MongoDB](#mongodb)); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
 6. Before Helm touches the service's Deployment, a Job runs the new image with `migrate`: it applies the pending EF Core migrations and seeds the demonstration tenant, then exits. The API never migrates at start-up. If the migration fails, or the new pod does not become ready within ten minutes, Helm rolls back to the running release and the command fails; a failed migration Job is kept until the next deployment, for its logs.
 7. The pipeline prints the node's output and fails if the command failed. It then waits for `https://<api host>/health` to answer `Healthy` with a valid certificate, and checks that `http://` answers with a permanent redirect to it.
 
@@ -43,11 +46,123 @@ EXEC sys.sp_set_session_context @key = N'TenantId', @value = '<tenant id>', @rea
 
 A CronJob backs the `Funnel` database up to S3 every hour: a full backup a day and log backups in between. [`backups.md`](./backups.md) is the runbook: how the backups work, how to see that they do, and how to restore.
 
+## RabbitMQ
+
+RabbitMQ 4 runs as the `rabbitmq` StatefulSet in the `job-funnel` namespace, reachable inside the cluster as `rabbitmq:5672`, from [`charts/rabbitmq`](./charts/rabbitmq). Its data, the durable queues and their messages, is a `local-path` volume of 1 GiB on the node's data volume, like SQL Server's. It requests and is limited to 512 MiB, is told that limit (`total_memory_available_override_value`), and blocks publishers once it uses 40 % of it. There is no management UI; only AMQP and the Prometheus metrics on 15692 listen.
+
+Every service connects as one user, `job-funnel`, whose password the deployment generates on the node the first time and keeps in the `rabbitmq-credentials` Secret: it is in no parameter, and nobody needs to know it. RabbitMQ creates that user only on its first start, so the Secret is never regenerated while it exists. To read it on the node: `kubectl -n job-funnel get secret rabbitmq-credentials -o jsonpath='{.data.RABBITMQ_DEFAULT_PASS}' | base64 -d`. If the Secret is lost and the volume is not, delete the `data-rabbitmq-0` volume claim and the pod so both start anew; nothing is lost but messages in flight, which the outboxes publish again only if they were never confirmed.
+
+Funnel publishes every status change through its outbox (ADR 0005, ADR 0007):
+
+- A Transition writes an `OpportunityStatusChanged` row to `funnel.Outbox` in the same transaction ([`FunnelDbContext`](../src/funnel/JobFunnel.Funnel.Infrastructure/Persistence/FunnelDbContext.cs)), with the request's trace context.
+- A background publisher in the API ([`OutboxPublisher`](../src/funnel/JobFunnel.Funnel.Infrastructure/Messaging/OutboxPublisher.cs)) sends unpublished rows, oldest first, to the durable topic exchange `job-funnel.events` with routing key `funnel.opportunity-status-changed`, waits for each publisher confirm, and only then sets `PublishedAt`. Rows are never deleted. While the broker is down, rows wait and the publisher retries with a growing delay, up to 30 s.
+- A message is persistent, has the event's id as its message id, and carries `traceparent`, `tracestate` and `tenant-id` headers. Its publish span is a child of the request's, so the trace in Tempo goes from the request to the broker.
+- Delivery is at least once: consumers deduplicate by the event's id and order by the Opportunity's version.
+
+Funnel consumes Catalog's `PostingCataloged` from its own durable queue, `funnel.posting-cataloged`, bound to `catalog.posting-cataloged` ([`PostingCatalogedConsumer`](../src/funnel/JobFunnel.Funnel.Infrastructure/Messaging/PostingCatalogedConsumer.cs)), in the API's process:
+
+- One event at a time, acknowledged only once its effect is committed. In a scope bound to the event's tenant, a `funnel.ProcessedEvents` row with the event's id and the Opportunity are written in one transaction, so a redelivered event finds its row and changes nothing. A posting already in the funnel keeps its Opportunity.
+- An unreadable event, or one that breaks a domain rule, goes to `funnel.posting-cataloged.dead`; any other failure, such as SQL Server restarting, puts the event back after 5 s. To look at the dead letters on the node, there is no management UI: `kubectl -n job-funnel exec rabbitmq-0 -- rabbitmqctl list_queues name messages`.
+- Processing is a consumer span of the publication's trace, so a trace goes from Catalog's request to the Opportunity.
+
+Row-level security covers the outbox too. A tenant's session sees and writes only its own events, and the publisher's session, bound to no tenant, can read and mark every tenant's events but nothing else (`TenantIsolation.AddOutbox`).
+
+## Observability
+
+Funnel sends its traces, metrics and logs over OTLP to Grafana Alloy, which forwards them to Grafana Cloud: traces to Tempo, logs to Loki, metrics to Prometheus (`docs/architecture.md`). In the code, it is [`Telemetry/FunnelTelemetry.cs`](../src/funnel/JobFunnel.Funnel.Api/Telemetry/FunnelTelemetry.cs):
+
+- A request is one trace, from ASP.NET Core's span down to a child span for each SQL Server command and each outgoing HTTP call. The health checks, which the probes ask for every few seconds, and the OpenAPI document are not traced; their request metrics are still recorded.
+- Every log line is Serilog's, with the trace and span of the request that wrote it. It is written to the console, as before, and sent over OTLP, so Loki has it with its `trace_id` and Grafana links it with its trace.
+- The metrics are ASP.NET Core's HTTP server metrics (`http.server.request.duration`, which gives rate, latency and errors), the HTTP client's and the .NET runtime's.
+
+The service exports only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, as [`environments/single-node/funnel-api.yaml`](./environments/single-node/funnel-api.yaml) sets it to `http://alloy:4317`; locally and in the tests, nothing leaves the process.
+
+Alloy runs as one pod, `alloy` in the `job-funnel` namespace, from Grafana's chart with [`environments/single-node/alloy.yaml`](./environments/single-node/alloy.yaml): it listens for OTLP over gRPC on port 4317, and over HTTP on 4318 for the backup job's reports ([Alerts](#alerts)), refuses data before it reaches its 192 MiB limit, and sends everything to Grafana Cloud's OTLP gateway. It scrapes nothing and reads no logs from the node. Its Grafana Cloud endpoint and credentials are parameters under `/job-funnel/alloy/`, which become the `alloy-parameters` Secret:
+
+| Parameter | What | Where in Grafana Cloud |
+|---|---|---|
+| `GRAFANA_CLOUD_OTLP_ENDPOINT` | The stack's OTLP endpoint, such as `https://otlp-gateway-prod-us-east-0.grafana.net/otlp` | The stack's **OpenTelemetry** tile, **Configure** |
+| `GRAFANA_CLOUD_INSTANCE_ID` | The stack's instance ID, the user name of the basic authentication | The same page |
+| `GRAFANA_CLOUD_API_TOKEN` | An access policy token with `metrics:write`, `logs:write` and `traces:write` | The same page, **Generate now**, or **Access Policies** |
+
+```sh
+aws ssm put-parameter --type String --name /job-funnel/alloy/GRAFANA_CLOUD_OTLP_ENDPOINT --value '<endpoint>'
+aws ssm put-parameter --type String --name /job-funnel/alloy/GRAFANA_CLOUD_INSTANCE_ID --value '<instance id>'
+aws ssm put-parameter --type SecureString --name /job-funnel/alloy/GRAFANA_CLOUD_API_TOKEN --value '<token>'
+```
+
+Until all three exist, the deployment says which are missing and does not deploy Alloy, and the service's telemetry is dropped; nothing else changes. Once they are there, the next deployment installs it: re-run the `Funnel API image and deployment` job of the last run on `main`.
+
+To check it: call `https://<api host>/v1/opportunities`, then in Grafana Cloud's **Explore**, find the trace in Tempo with `{resource.service.name="funnel-api"}`, its log lines in Loki with `{service_name="funnel-api"}` and the trace id, and the request rate in Prometheus with `http_server_request_duration_seconds_count{service_name="funnel-api"}`. On the node, `kubectl -n job-funnel logs deployment/alloy` shows what Alloy could not send.
+
+## Alerts
+
+Three alerts reach the owner by e-mail through Grafana Alerting, as code in [`alerts/rules.json`](./alerts/rules.json):
+
+| Alert | Fires when | Resolves when |
+|---|---|---|
+| **Funnel API is down** | More than half of Synthetic Monitoring's probes of `https://<api host>/health` failed over 5 minutes, for 2 minutes, or the check reports nothing | The probes succeed again |
+| **SQL Server backup failed** | A step of the hourly backup failed in the last 65 minutes; the alert names the step (`backup` or `upload`), the database and the exit status | An hour after the failure |
+| **No SQL Server backup for over two hours** | No upload succeeded for 2 h 10 min: catches the CronJob not running and reports that never arrive | A backup succeeds |
+
+Each run of the backup job reports its outcome through Alloy, over OTLP/HTTP on port 4318 ([`charts/sql-server/files/report.sh`](./charts/sql-server/files/report.sh)): on success, the gauge `job_funnel_backup_last_success_timestamp_seconds`; on failure, `job_funnel_backup_failed` with the step and the status, and an `ERROR` log line in Loki under `{service_name="sql-server-backup"}`. A report that cannot be sent never fails the backup. Until Alloy is deployed, nothing reports, and the staleness alert fires once the rules exist; so apply them after Alloy.
+
+### Setting them up
+
+Once the Grafana Cloud stack exists ([Observability](#observability)):
+
+1. In the stack, **Testing & synthetics → Synthetics → Add new check → API endpoint (HTTP)**. Job name `funnel-api-health`, target `https://<api host>/health`, frequency 1 minute, at least three probe locations, and under **Validation**, the body must match `^Healthy$`. Leave its own alerts off: the rule above is the one that notifies.
+2. **Administration → Users and access → Service accounts**: add one with the Editor role and a token for it.
+3. From any machine, no AWS needed:
+
+```sh
+read -rs GRAFANA_TOKEN && export GRAFANA_TOKEN   # paste the token; it is not echoed
+GRAFANA_URL=https://<stack>.grafana.net ALERT_EMAIL=<address> API_HOSTNAME=<api host> deploy/alerts/apply.sh
+```
+
+It creates the folder **Job Funnel**, the e-mail contact point **Job Funnel owner** and the rule group `job-funnel`, and updates them when run again. The rules stay editable in Grafana, but the next run puts back what `rules.json` says. Delete the service account's token afterwards if it is not needed again.
+
+### Seeing, silencing and testing them
+
+- **See**: **Alerting → Alert rules**, folder Job Funnel, with each rule's state and history.
+- **Silence**: **Alerting → Silences → New silence**, with the matcher `service=funnel-api` or `service=sql-server-backup` and a duration, for planned work such as restoring the database.
+- **Test the API alert**: edit the Synthetic Monitoring check's target to `https://<api host>/health-test`, which answers 404; within about 5 minutes the e-mail arrives. Put the target back, and the resolution e-mail follows.
+- **Test the backup alert**: run one backup of a database that does not exist, which fails its `backup` step, without retries:
+
+```sh
+sudo k3s kubectl -n job-funnel create job --from=cronjob/sql-server-backup sql-server-backup-alert-test --dry-run=client -o json |
+  python3 -c 'import json, sys
+job = json.load(sys.stdin)
+job["spec"]["backoffLimit"] = 0
+for variable in job["spec"]["template"]["spec"]["initContainers"][0]["env"]:
+    if variable["name"] == "DATABASE":
+        variable["value"] = "NoSuchDatabase"
+json.dump(job, sys.stdout)' |
+  sudo k3s kubectl apply -f -
+```
+
+The e-mail names the `backup` step and status 1 within a few minutes. Delete the job afterwards with `sudo k3s kubectl -n job-funnel delete job sql-server-backup-alert-test`; the alert resolves an hour later.
+
 ## HTTPS
 
 k3s's bundled Traefik is the ingress controller, on the node's ports 80 and 443. cert-manager obtains the API host's certificate from Let's Encrypt with the HTTP-01 challenge and renews it; the certificate and the ACME account key are Secrets on the data volume, so they survive an instance replacement and a new instance does not request a new certificate.
 
 Traefik gives an Ingress with TLS only an HTTPS route, so the chart adds a second Ingress for plain HTTP whose only job is a permanent redirect to HTTPS. cert-manager's challenge route for the same host has a longer path and takes precedence, so the challenge is answered over plain HTTP.
+
+## MongoDB
+
+MongoDB 8.0 runs as the `mongodb` StatefulSet in the `job-funnel` namespace, from [`charts/mongodb`](./charts/mongodb), as a replica set `rs0` of one member, since Catalog writes a posting and its event in one transaction (ADR 0006, ADR 0007). The member is named `mongodb-0.mongodb.job-funnel.svc.cluster.local:27017`, which every pod resolves; services connect with `mongodb://…@mongodb:27017/?replicaSet=rs0&authSource=admin`. Its data is a `local-path` volume of 2 GiB on the node's data volume. It requests and is limited to 1024 MiB, with WiredTiger's cache capped at 0.5 GB ([`recovery.md`](./recovery.md#headroom-for-phase-2)); it used 213 MiB idle in a local run with the chart's settings.
+
+The deployment generates the `mongodb-credentials` Secret on the node the first time: the root user `root`, the replica set's key file, and Catalog's user `catalog`, which may only read and write the `catalog` database. Like RabbitMQ's, the Secret is in no parameter and is never regenerated while it exists. After each upgrade, [`node/deploy.sh`](./node/deploy.sh) runs the chart's bootstrap with `mongosh` in the pod; it reads the passwords from the pod's environment, so they appear on no command line. Catalog's processes get their connection string from Kubernetes, which puts `CATALOG_USERNAME` and `CATALOG_PASSWORD` into it. There is no backup of MongoDB yet; it is not on SQL Server's hourly schedule.
+
+## Catalog
+
+Catalog runs as two processes from the same projects (ADR 0002): `catalog-api`, which owns `/v1/postings` on the API host (the longer path wins in Traefik, so the rest of the host still reaches the Funnel API, whose certificate it shares), and `catalog-worker`, which publishes Catalog's outbox. Each is limited to 256 MiB, like the Funnel API. The API rolls out like the Funnel API; the worker is one pod, replaced with `Recreate`, so two publishers never race for the same documents.
+
+- Registering a posting writes it to `catalog.postings` and its `PostingCataloged` to `catalog.outbox` in one transaction, with the request's trace context; both carry the tenant, and the posting is unique per tenant by the id its link gives it, so registering a link again changes nothing and answers 200.
+- The worker sends unpublished events, oldest first, to `job-funnel.events` with routing key `catalog.posting-cataloged`, with the same confirms, headers and retries as Funnel's publisher. The event carries the whole posting.
+- The API's sign-in configuration is written by `infra/base` under `/job-funnel/catalog-api/`, the same values as Funnel's ([Secrets](#secrets)). Without it the API starts but refuses every token and every browser origin, so apply `infra/base` before the owner registers a posting.
+- After deploying, the pipeline checks that `https://<api host>/v1/postings` reaches Catalog: it answers 405 to a `GET`, where the Funnel API would answer 404.
 
 ## Secrets
 
@@ -61,7 +176,7 @@ The data stores follow the same rule under their own path: SQL Server's paramete
 
 The node reads them with its own role at every deployment, which may read only `/job-funnel/*` ([`infra/base/node.tf`](../infra/base/node.tf)), and writes them to the `funnel-api-parameters` Secret. The values never pass through the pipeline, the command or its output. A changed secret restarts the pods at the next deployment; a parameter removed from the store is removed from the Secret. Use the account's default `aws/ssm` key for `SecureString` parameters: its key policy already allows decryption through Parameter Store.
 
-Not every parameter is a secret, or set by hand: `infra/base` writes Funnel's sign-in configuration as plain `String` parameters under `/job-funnel/funnel-api/` (`Authentication__Authority`, `Authentication__ClientId`, `Tenancy__OwnerSubject`, `Cors__AllowedOrigin`). Without them Funnel still serves the demonstration tenant, but refuses every token and every browser origin.
+Not every parameter is a secret, or set by hand: `infra/base` writes the sign-in configuration as plain `String` parameters under `/job-funnel/funnel-api/` and `/job-funnel/catalog-api/` (`Authentication__Authority`, `Authentication__ClientId`, `Tenancy__OwnerSubject`, `Cors__AllowedOrigin`). Without them Funnel still serves the demonstration tenant, but refuses every token and every browser origin.
 
 A parameter whose last name part is not a valid environment variable name (letters, digits and underscores, not starting with a digit) fails the deployment before anything changes.
 
@@ -98,10 +213,11 @@ Every merge to `main` then deploys. The first deployment takes longer: it instal
 
 ## Checks
 
-The `Helm charts and deployment scripts` job runs on every pull request, over the three charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts, of the recovery drill and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
+The `Helm charts and deployment scripts` job runs on every pull request, over the seven charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts, of the recovery drill and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
 
 ```sh
-helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server
+helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server deploy/charts/rabbitmq \
+  deploy/charts/mongodb deploy/charts/catalog-api deploy/charts/catalog-worker
 ```
 
 ```sh
@@ -124,7 +240,10 @@ Dependabot does not track these; bump them by hand:
 |---|---|
 | Helm | `HELM_VERSION` in [`node/deploy.sh`](./node/deploy.sh) and in the CI workflow, and the stand-ins in both scripts' tests |
 | cert-manager | `CERT_MANAGER_VERSION` in [`node/deploy.sh`](./node/deploy.sh) |
+| Grafana Alloy | `ALLOY_CHART_VERSION` in [`node/deploy.sh`](./node/deploy.sh), which the CI workflow reads too; the chart's version fixes Alloy's |
 | SQL Server | `image.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml), and `SqlServerImage` in the Funnel service tests, which must run the same image |
+| RabbitMQ | `image.tag` in [`charts/rabbitmq/values.yaml`](./charts/rabbitmq/values.yaml), and the broker's `Image` in the Funnel service tests (`MessagingTests`), which must run the same image |
+| MongoDB | `image.tag` in [`charts/mongodb/values.yaml`](./charts/mongodb/values.yaml), and `MongoDbImage` in the Catalog service tests (`CatalogService`), which must run the same image |
 | AWS CLI, for the backup upload | `backup.uploadImage.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml) |
 | helm-unittest, kubeconform | The `deployment-checks` job of the CI workflow |
 | ECR credential provider | `ecr_credential_provider` in [`infra/base/variables.tf`](../infra/base/variables.tf), with the SHA-256 published next to the binary |

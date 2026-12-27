@@ -12,4 +12,6 @@ data:
     {{- .Files.Get "files/backup.sh" | nindent 4 }}
   upload.sh: |
     {{- .Files.Get "files/upload.sh" | nindent 4 }}
+  report.sh: |
+    {{- .Files.Get "files/report.sh" | nindent 4 }}
 {{- end }}

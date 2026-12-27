@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mongodb.fullname" . }}
+  labels:
+    {{- include "mongodb.labels" . | nindent 4 }}
+data:
+  # Run by the deployment after each upgrade (deploy/node/deploy.sh), with mongosh in the pod:
+  # initiates the replica set the first time, waits for the member to be primary, and creates
+  # Catalog's user if it is missing. Every step is a no-op when already done. The passwords come
+  # from the pod's environment, never from a command line.
+  bootstrap.js: |
+    const admin = db.getSiblingDB("admin");
+    admin.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
+    try {
+      rs.status();
+    } catch (error) {
+      if (error.codeName !== "NotYetInitialized") {
+        throw error;
+      }
+      rs.initiate({ _id: process.env.MONGODB_REPLICA_SET, members: [{ _id: 0, host: process.env.MONGODB_MEMBER_HOST }] });
+      print("initiated the replica set " + process.env.MONGODB_REPLICA_SET);
+    }
+    for (let attempt = 0; attempt < 60 && !db.hello().isWritablePrimary; attempt++) {
+      sleep(1000);
+    }
+    if (!db.hello().isWritablePrimary) {
+      throw new Error("the member did not become primary");
+    }
+    const catalog = process.env.CATALOG_USERNAME;
+    if (admin.getUser(catalog) === null) {
+      admin.createUser({ user: catalog, pwd: process.env.CATALOG_PASSWORD, roles: [{ role: "readWrite", db: "catalog" }] });
+      print("created the user " + catalog);
+    }
+    print("MongoDB is ready");

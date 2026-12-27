@@ -44,6 +44,10 @@ backup:
   # The bucket's region, the node's; the deployment sets it. The bucket's name is the
   # BACKUP_BUCKET key of the secret, from Parameter Store.
   region: ""
+  # Alloy's OTLP/HTTP receiver, as host:port, where each run reports its outcome for the backup
+  # alerts (deploy/alerts). The pod runs in the node's network, so the name is the service's full
+  # one. Empty: nothing is reported.
+  telemetryEndpoint: ""
   # Uploads the backups with the node's role.
   uploadImage:
     repository: public.ecr.aws/aws-cli/aws-cli

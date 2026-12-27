@@ -8,3 +8,8 @@ storage:
 secrets:
   # Created by the deployment from the parameters under /job-funnel/sql-server.
   name: sql-server-parameters
+
+backup:
+  # Alloy in the same namespace (alloy.yaml). Until it is deployed, a run logs that it could not
+  # report, and nothing alerts.
+  telemetryEndpoint: alloy.job-funnel.svc.cluster.local:4318

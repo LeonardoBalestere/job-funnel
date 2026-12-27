@@ -1,0 +1,85 @@
+suite: deployment
+templates:
+  - templates/deployment.yaml
+set:
+  image.repository: registry.example/catalog-worker
+  image.tag: abc123
+tests:
+  - it: runs one worker, stopping the old one first, so two publishers never race
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+  - it: refuses to render without the image's tag
+    set:
+      image.tag: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: image.tag is required
+
+  - it: is limited to 256 MiB, requested in full, the budget of deploy/recovery.md
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 256Mi
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 256Mi
+
+  - it: connects to MongoDB as Catalog's user, whose password Kubernetes puts in the connection string
+    set:
+      database.host: mongodb
+      database.credentialsSecret: mongodb-credentials
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CATALOG_PASSWORD
+            valueFrom: { secretKeyRef: { name: mongodb-credentials, key: CATALOG_PASSWORD } }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ConnectionStrings__Catalog
+            value: mongodb://$(CATALOG_USERNAME):$(CATALOG_PASSWORD)@mongodb:27017/?replicaSet=rs0&authSource=admin
+
+  - it: refuses a database host without its credentials
+    set:
+      database.host: mongodb
+    asserts:
+      - failedTemplate:
+          errorPattern: database.credentialsSecret is required
+
+  - it: publishes to the broker with its generated credentials
+    set:
+      messaging.host: rabbitmq
+      messaging.credentialsSecret: rabbitmq-credentials
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: RabbitMq__Host, value: rabbitmq }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RabbitMq__Password
+            valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_PASS } }
+
+  - it: checks its health, with readiness covering MongoDB
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health/ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /health/live
+
+  - it: runs as the image's non-root user, on a read-only root file system
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 1654
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true

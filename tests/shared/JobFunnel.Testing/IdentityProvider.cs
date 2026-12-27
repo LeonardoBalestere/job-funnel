@@ -3,16 +3,16 @@ using System.Security.Cryptography;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
-namespace JobFunnel.Funnel.ServiceTests;
+namespace JobFunnel.Testing;
 
 /// <summary>
 /// Stands in for the Cognito user pool: issues access tokens shaped like Cognito's, signed with a
 /// key the service is configured to trust instead of the pool's published keys.
 /// </summary>
-internal static class IdentityProvider
+public static class IdentityProvider
 {
     public const string Issuer = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TestPool";
-    public const string ClientId = "funnel-test-client";
+    public const string ClientId = "web-app-test-client";
 
     // The owner's Cognito subject; the owner's tenant has the same id.
     public static readonly Guid OwnerSubject = Guid.Parse("0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0");

@@ -1,0 +1,99 @@
+suite: statefulset
+templates:
+  - templates/statefulset.yaml
+  - templates/configmap.yaml
+set:
+  credentials.secretName: rabbitmq-credentials
+tests:
+  - it: refuses to render without the credentials' Secret
+    template: templates/statefulset.yaml
+    set:
+      credentials.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: credentials.secretName is required
+
+  - it: runs the pinned image, the one the service tests use
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: rabbitmq:4.4.2-alpine
+
+  - it: creates its user from the credentials' Secret
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RABBITMQ_DEFAULT_USER
+            valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_USER } }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RABBITMQ_DEFAULT_PASS
+            valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_PASS } }
+
+  - it: keeps one node name, so a replaced pod finds its data
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: RABBITMQ_NODENAME, value: rabbit@localhost }
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0]
+          value: { name: data, mountPath: /var/lib/rabbitmq }
+
+  - it: is limited to 512 MiB, requested in full, the budget of deploy/recovery.md
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 512Mi
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 512Mi
+
+  - it: sets its memory high watermark from its limit, not from the node's memory
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["30-job-funnel.conf"]
+          pattern: (?m)^total_memory_available_override_value = 512MiB$
+      - matchRegex:
+          path: data["30-job-funnel.conf"]
+          pattern: (?m)^vm_memory_high_watermark\.relative = 0\.4$
+
+  - it: restarts when its configuration or its credentials change
+    template: templates/statefulset.yaml
+    set:
+      credentials.checksum: abc
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["job-funnel/config-checksum"]
+      - equal:
+          path: spec.template.metadata.annotations["job-funnel/secrets-checksum"]
+          value: abc
+
+  - it: runs as the image's non-root user, with a read-only file system and no privileges
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 100
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          value: [ALL]
+
+  - it: keeps its volume when the release is uninstalled
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.persistentVolumeClaimRetentionPolicy
+          value: { whenDeleted: Retain, whenScaled: Retain }

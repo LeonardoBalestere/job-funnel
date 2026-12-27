@@ -4,12 +4,15 @@ using JobFunnel.Funnel.Api.Identity;
 using JobFunnel.Funnel.Api.OpenApi;
 using JobFunnel.Funnel.Api.Opportunities;
 using JobFunnel.Funnel.Api.Reminders;
+using JobFunnel.Funnel.Api.Telemetry;
 using JobFunnel.Funnel.Api.Tenancy;
 using JobFunnel.Funnel.Application.Opportunities;
 using JobFunnel.Funnel.Application.Reminders;
 using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Infrastructure;
+using JobFunnel.Funnel.Infrastructure.Messaging;
 using JobFunnel.Funnel.Infrastructure.Persistence;
+using JobFunnel.Hosting;
 using Serilog;
 using Serilog.Formatting.Compact;
 
@@ -21,15 +24,24 @@ builder.Services.AddSerilog(
         .ReadFrom.Configuration(builder.Configuration)
         .ReadFrom.Services(services)
         .Enrich.FromLogContext()
-        .WriteTo.Console(new RenderedCompactJsonFormatter()),
+        .WriteTo.Console(new RenderedCompactJsonFormatter())
+        .WriteToFunnelTelemetry(builder.Configuration),
     preserveStaticLogger: true);
 
+builder.Services.AddFunnelTelemetry(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<ITenantContext, RequestTenantContext>();
-builder.Services.AddOwnerSignIn(builder.Configuration, builder.Environment);
+builder.Services.AddScoped<TenantScope>();
+builder.Services.AddScoped<ITenantContext>(provider => provider.GetRequiredService<TenantScope>());
+builder.Services.AddOwnerSignIn(
+    builder.Configuration,
+    builder.Environment,
+    DevelopmentSignIn.IsEnabled(builder.Configuration, builder.Environment)
+        ? (DevelopmentSignIn.Issuer, DevelopmentSignIn.SigningKey)
+        : null);
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
+builder.Services.AddFunnelMessaging(builder.Configuration);
 builder.Services.AddScoped<RegisterPostingHandler>();
 builder.Services.AddScoped<ReplaceNotesHandler>();
 builder.Services.AddScoped<ChangeStatusHandler>();

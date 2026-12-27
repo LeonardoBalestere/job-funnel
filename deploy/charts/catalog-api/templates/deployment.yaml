@@ -1,0 +1,127 @@
+{{- $tag := required "image.tag is required: the commit the image was built from" .Values.image.tag -}}
+{{- $repository := required "image.repository is required" .Values.image.repository -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "catalog-api.fullname" . }}
+  labels:
+    {{- include "catalog-api.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  # The new pod must be ready before the old one stops. One extra pod of this size fits on the
+  # node (deploy/recovery.md).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "catalog-api.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "catalog-api.labels" . | nindent 8 }}
+      {{- with .Values.secrets.checksum }}
+      annotations:
+        job-funnel/secrets-checksum: {{ . | quote }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's own non-root user.
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: "{{ $repository }}:{{ $tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- with .Values.database.host }}
+            {{- $credentials := required "database.credentialsSecret is required with database.host" $.Values.database.credentialsSecret }}
+            - name: CATALOG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $credentials }}
+                  key: CATALOG_USERNAME
+            - name: CATALOG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $credentials }}
+                  key: CATALOG_PASSWORD
+            # Kubernetes expands the two variables above; the password is hexadecimal, so it needs
+            # no escaping in the URL.
+            - name: ConnectionStrings__Catalog
+              value: {{ printf "mongodb://$(CATALOG_USERNAME):$(CATALOG_PASSWORD)@%s:27017/?replicaSet=%s&authSource=admin" . $.Values.database.replicaSet | quote }}
+            {{- end }}
+            {{- with .Values.messaging.host }}
+            {{- $credentials := required "messaging.credentialsSecret is required with messaging.host" $.Values.messaging.credentialsSecret }}
+            - name: RabbitMq__Host
+              value: {{ . | quote }}
+            - name: RabbitMq__UserName
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $credentials }}
+                  key: RABBITMQ_DEFAULT_USER
+            - name: RabbitMq__Password
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $credentials }}
+                  key: RABBITMQ_DEFAULT_PASS
+            {{- end }}
+          {{- with .Values.secrets.name }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          # Startup allows a minute for the first start; afterwards liveness restarts a process
+          # that stops answering, and readiness reports a dependency that is down, without
+          # restarting it.
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            # .NET writes temporary files; the root file system is read-only.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

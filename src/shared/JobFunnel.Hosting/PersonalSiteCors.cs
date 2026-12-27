@@ -1,10 +1,13 @@
-namespace JobFunnel.Funnel.Api.Identity;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace JobFunnel.Hosting;
 
 /// <summary>
 /// The web app lives in the personal site (ADR 0011), the one origin a browser may call the API
 /// from. Without a configured origin, no browser may.
 /// </summary>
-internal static class PersonalSiteCors
+public static class PersonalSiteCors
 {
     public static IServiceCollection AddPersonalSiteCors(this IServiceCollection services, IConfiguration configuration)
     {

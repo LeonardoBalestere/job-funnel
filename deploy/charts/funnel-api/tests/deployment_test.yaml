@@ -96,3 +96,34 @@ tests:
           value:
             type: RollingUpdate
             rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+
+  - it: publishes to the broker named, as the user of the broker's credentials
+    set:
+      messaging.host: rabbitmq
+      messaging.credentialsSecret: rabbitmq-credentials
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: RabbitMq__Host, value: rabbitmq }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RabbitMq__UserName
+            valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_USER } }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RabbitMq__Password
+            valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_PASS } }
+
+  - it: refuses a broker without its credentials
+    set:
+      messaging.host: rabbitmq
+    asserts:
+      - failedTemplate:
+          errorPattern: messaging.credentialsSecret is required
+
+  - it: names no broker by default, so nothing is published
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env

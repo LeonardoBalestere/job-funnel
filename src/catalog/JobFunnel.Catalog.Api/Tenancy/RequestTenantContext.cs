@@ -1,7 +1,7 @@
-using JobFunnel.Funnel.Application.Tenancy;
-using JobFunnel.Funnel.Domain.Tenancy;
+using JobFunnel.Catalog.Application.Tenancy;
+using JobFunnel.Catalog.Domain.Tenancy;
 
-namespace JobFunnel.Funnel.Api.Tenancy;
+namespace JobFunnel.Catalog.Api.Tenancy;
 
 /// <summary>
 /// The tenant the current request acts for, as <see cref="TenantResolution"/> resolved it. A

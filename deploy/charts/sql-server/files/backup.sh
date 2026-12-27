@@ -28,6 +28,14 @@ SQLCMD=${SQLCMD:-/opt/mssql-tools18/bin/sqlcmd}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 trap 'log "ERROR: the backup of $DATABASE failed"' ERR
+# shellcheck source=SCRIPTDIR/report.sh
+source "$(dirname "${BASH_SOURCE[0]}")/report.sh"
+# A failure, whatever its cause, is reported; a success is reported by upload.sh, which runs next.
+on_exit() {
+  local status=$?
+  [[ $status -eq 0 ]] || report_failure backup "$status"
+}
+trap on_exit EXIT
 
 # What an earlier run wrote but did not verify.
 shopt -s nullglob

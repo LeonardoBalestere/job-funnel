@@ -95,6 +95,8 @@ jobs:
           dotnet tool restore
           dotnet restore
 
+      # Funnel's copy of the link normalization is left out of duplication: it goes with the
+      # provisional registration endpoint (#47), and the normalization then lives only in Catalog.
       - name: Begin analysis
         run: >
           dotnet sonarscanner begin
@@ -103,6 +105,7 @@ jobs:
           /d:sonar.host.url="https://sonarcloud.io"
           /d:sonar.token="$SONAR_TOKEN"
           /d:sonar.cs.opencover.reportsPaths="TestResults/coverage/*.opencover.*.xml"
+          /d:sonar.cpd.exclusions="src/funnel/JobFunnel.Funnel.Domain/Postings/NormalizedLink.cs,tests/funnel/JobFunnel.Funnel.UnitTests/Postings/NormalizedLinkTests.cs"
           /d:sonar.qualitygate.wait=true
 
       - name: Build
@@ -161,10 +164,16 @@ jobs:
           helm lint --strict charts/platform --values environments/single-node/platform.yaml
           helm lint --strict charts/sql-server --values environments/single-node/sql-server.yaml \
             --set backup.region=us-east-1
+          helm lint --strict charts/rabbitmq --values environments/single-node/rabbitmq.yaml
+          helm lint --strict charts/mongodb --values environments/single-node/mongodb.yaml
+          for chart in catalog-api catalog-worker; do
+            helm lint --strict "charts/$chart" --values "environments/single-node/$chart.yaml" \
+              --set "image.repository=registry.example/$chart,image.tag=test,ingress.host=api.example.com"
+          done
 
       - name: Test the charts
         working-directory: deploy
-        run: helm unittest charts/funnel-api charts/platform charts/sql-server
+        run: helm unittest charts/funnel-api charts/platform charts/sql-server charts/rabbitmq charts/mongodb charts/catalog-api charts/catalog-worker
 
       # Renders the single-node environment as it is deployed, for the schema check and Trivy.
       - name: Render the single-node environment
@@ -180,6 +189,22 @@ jobs:
           helm template sql-server charts/sql-server --namespace job-funnel \
             --values environments/single-node/sql-server.yaml --set secrets.checksum=test,backup.region=us-east-1 \
             >"$RUNNER_TEMP/rendered/sql-server.yaml"
+          helm template rabbitmq charts/rabbitmq --namespace job-funnel \
+            --values environments/single-node/rabbitmq.yaml --set credentials.checksum=test \
+            >"$RUNNER_TEMP/rendered/rabbitmq.yaml"
+          helm template mongodb charts/mongodb --namespace job-funnel \
+            --values environments/single-node/mongodb.yaml --set credentials.checksum=test \
+            >"$RUNNER_TEMP/rendered/mongodb.yaml"
+          for chart in catalog-api catalog-worker; do
+            helm template "$chart" "charts/$chart" --namespace job-funnel \
+              --values "environments/single-node/$chart.yaml" \
+              --set "image.repository=registry.example/$chart,image.tag=test,ingress.host=api.example.com,secrets.checksum=test" \
+              >"$RUNNER_TEMP/rendered/$chart.yaml"
+          done
+          helm template alloy alloy --namespace job-funnel \
+            --repo https://grafana.github.io/helm-charts --version "$(sed -n 's/^ALLOY_CHART_VERSION=//p' node/deploy.sh)" \
+            --values environments/single-node/alloy.yaml --set-string controller.podAnnotations.job-funnel/secrets-checksum=test \
+            >"$RUNNER_TEMP/rendered/alloy.yaml"
 
       # Traefik's and cert-manager's resources have no schema in the default catalog; they are
       # checked by the chart tests instead.
@@ -204,6 +229,7 @@ jobs:
           deploy/restore/*.sh deploy/restore/tests/*.sh
           deploy/recovery/*.sh deploy/recovery/tests/*.sh
           deploy/charts/sql-server/files/*.sh deploy/charts/sql-server/files/tests/*.sh
+          deploy/alerts/*.sh deploy/alerts/tests/*.sh
 
       - name: Test the scripts
         run: |
@@ -212,6 +238,8 @@ jobs:
           deploy/recovery/tests/recovery_test.sh
           deploy/charts/sql-server/files/tests/backup_test.sh
           deploy/charts/sql-server/files/tests/upload_test.sh
+          deploy/charts/sql-server/files/tests/report_test.sh
+          deploy/alerts/tests/apply_test.sh
 
   # Builds and scans the Funnel image on every run. On main, once every other check has passed, it
   # pushes the image and deploys it (deploy/README.md). The workflow's concurrency group runs main
@@ -338,4 +366,139 @@ jobs:
             sleep 10
           done
           echo "::error::https://$API_HOSTNAME/health did not answer Healthy"
+          exit 1
+
+  # Catalog's two processes, built, scanned and deployed as the Funnel API is.
+  catalog:
+    name: ${{ matrix.title }} image and deployment
+    # After the Funnel API, so one deployment runs on the node at a time, and the host's
+    # certificate, which the Funnel API's ingress obtains, exists before Catalog's ingress uses it.
+    needs: [funnel-api]
+    strategy:
+      max-parallel: 1
+      matrix:
+        include:
+          - release: catalog-api
+            title: Catalog API
+            dockerfile: src/catalog/JobFunnel.Catalog.Api/Dockerfile
+          - release: catalog-worker
+            title: Catalog worker
+            dockerfile: src/catalog/JobFunnel.Catalog.Worker/Dockerfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      # The OIDC token the deploy role is assumed with.
+      id-token: write
+
+    env:
+      RELEASE: ${{ matrix.release }}
+      ENVIRONMENT: single-node
+      LOCAL_IMAGE: ${{ matrix.release }}:${{ github.sha }}
+      IMAGE_TAG: ${{ github.sha }}
+      DEPLOY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      API_HOSTNAME: ${{ vars.API_HOSTNAME }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scan the Dockerfile
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: config
+          scan-ref: ${{ matrix.dockerfile }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Build the image
+        run: docker build --pull --file "$DOCKERFILE" --tag "$LOCAL_IMAGE" .
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+
+      # Fails on any high or critical vulnerability, fixed upstream or not: an image with one is
+      # not deployed.
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Require the deployment settings
+        if: env.DEPLOY == 'true' && (env.AWS_REGION == '' || env.AWS_DEPLOY_ROLE_ARN == '' || env.API_HOSTNAME == '')
+        run: |
+          echo "::error::The AWS_REGION, AWS_DEPLOY_ROLE_ARN and API_HOSTNAME repository variables must be set. See deploy/README.md."
+          exit 1
+
+      # Exchanges the workflow's OIDC token for the deploy role's temporary credentials. The role
+      # trusts only this repository's main branch (infra/base/deploy.tf); there are no stored keys.
+      # Done with the AWS CLI the runner already has, rather than one more third-party action.
+      - name: Assume the deploy role
+        if: env.DEPLOY == 'true'
+        run: |
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::$token"
+          read -r key_id secret session < <(aws sts assume-role-with-web-identity \
+            --role-arn "$AWS_DEPLOY_ROLE_ARN" \
+            --role-session-name "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --web-identity-token "$token" \
+            --duration-seconds 3600 \
+            --query 'Credentials.[AccessKeyId, SecretAccessKey, SessionToken]' --output text)
+          echo "::add-mask::$secret"
+          echo "::add-mask::$session"
+          {
+            echo "AWS_ACCESS_KEY_ID=$key_id"
+            echo "AWS_SECRET_ACCESS_KEY=$secret"
+            echo "AWS_SESSION_TOKEN=$session"
+            echo "AWS_DEFAULT_REGION=$AWS_REGION"
+          } >>"$GITHUB_ENV"
+
+      # Tags are immutable, so a re-run of the same commit keeps the image already pushed.
+      - name: Push the image
+        if: env.DEPLOY == 'true'
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          repository="job-funnel/$RELEASE"
+          echo "IMAGE_REPOSITORY=$registry/$repository" >>"$GITHUB_ENV"
+
+          pushed=$(aws ecr batch-get-image --repository-name "$repository" --image-ids "imageTag=$IMAGE_TAG" \
+            --query 'length(images)' --output text)
+          if [ "$pushed" != 0 ]; then
+            echo "$registry/$repository:$IMAGE_TAG is already in the registry"
+            exit 0
+          fi
+
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag "$LOCAL_IMAGE" "$registry/$repository:$IMAGE_TAG"
+          docker push "$registry/$repository:$IMAGE_TAG"
+
+      - name: Deploy
+        if: env.DEPLOY == 'true'
+        run: deploy/pipeline/deploy.sh
+
+      # Catalog's path of the host reaches Catalog, whose route takes only POST, so it answers 405 to
+      # a GET; the Funnel API has no such route and would answer 404.
+      - name: Check Catalog's path over HTTPS
+        if: env.DEPLOY == 'true' && matrix.release == 'catalog-api'
+        run: |
+          for attempt in $(seq 12); do
+            status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "https://$API_HOSTNAME/v1/postings" || true)
+            if [ "$status" = 405 ]; then
+              echo "https://$API_HOSTNAME/v1/postings reaches Catalog"
+              exit 0
+            fi
+            echo "https://$API_HOSTNAME/v1/postings answered $status ($attempt)"
+            sleep 10
+          done
+          echo "::error::https://$API_HOSTNAME/v1/postings does not reach Catalog"
           exit 1

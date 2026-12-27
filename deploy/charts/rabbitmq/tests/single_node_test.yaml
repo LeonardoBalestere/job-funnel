@@ -1,0 +1,32 @@
+suite: single-node environment
+values:
+  - ../../../environments/single-node/rabbitmq.yaml
+release:
+  name: rabbitmq
+  namespace: job-funnel
+tests:
+  - it: stores its data in k3s's local-path volumes, on the node's data volume
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.storageClassName
+          value: local-path
+
+  - it: takes its credentials from the Secret the deployment generates
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RABBITMQ_DEFAULT_PASS
+            valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_PASS } }
+
+  - it: is reachable in the namespace as rabbitmq, where Funnel publishes
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: rabbitmq
+      - contains:
+          path: spec.ports
+          content: { name: amqp, port: 5672, targetPort: amqp, protocol: TCP }

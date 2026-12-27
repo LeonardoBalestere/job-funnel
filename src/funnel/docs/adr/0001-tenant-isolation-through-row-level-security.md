@@ -13,7 +13,7 @@ ADR 0008 requires tenant filtering to be applied globally in data access, not pe
 
 ## Consequences
 
-- All access goes through `FunnelDbContext`'s connection, which an interceptor binds to the request's tenant. Dapper uses that connection; nothing opens one of its own.
+- All access goes through `FunnelDbContext`'s connection, which an interceptor binds to the scope's tenant: a `TenantScope` bound once, by `TenantResolution` for an HTTP request and by the consumer for an event, and that fails when read before it is bound. Dapper uses that connection; nothing opens one of its own.
 - A session bound to no tenant reads and writes nothing, so a missing binding fails closed.
 - Every table carries a `TenantId` column and is added to the policy by the migration that creates it. A service test fails for a table that is not.
 - The predicate costs one comparison per row, against the leading column of each table's tenant indexes.

@@ -73,5 +73,8 @@ internal sealed class OpportunityConfiguration : IEntityTypeConfiguration<Opport
             .IsRequired()
             .OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(o => o.Transitions).HasField("_transitions");
+
+        // Taken when the Opportunity is saved and written to the outbox (FunnelDbContext).
+        builder.Ignore(o => o.StatusChanges);
     }
 }

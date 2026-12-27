@@ -1,0 +1,19 @@
+# Headless: the name resolves straight to the one pod, as a StatefulSet's governing service. The
+# pod's own name resolves before it is ready, since mongod looks itself up in the replica set's
+# configuration as it starts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mongodb.fullname" . }}
+  labels:
+    {{- include "mongodb.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "mongodb.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: mongodb
+      protocol: TCP

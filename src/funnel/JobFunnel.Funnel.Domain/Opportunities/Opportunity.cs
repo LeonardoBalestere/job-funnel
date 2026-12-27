@@ -11,6 +11,7 @@ public sealed class Opportunity
     public const int MaxPostingIdLength = 64;
 
     private readonly List<Transition> _transitions = [];
+    private readonly List<OpportunityStatusChanged> _statusChanges = [];
 
     // Null for an Opportunity stored before the time was kept; StatusEnteredAt then reads it from
     // the Transitions, by the same rule.
@@ -86,6 +87,22 @@ public sealed class Opportunity
     public PostingSnapshot Snapshot { get; private set; }
 
     public IReadOnlyList<Transition> Transitions => _transitions;
+
+    /// <summary>
+    /// The status changes made since the Opportunity was loaded or since they were last taken,
+    /// in the order they happened; saving the Opportunity takes them, to publish them.
+    /// </summary>
+    public IReadOnlyList<OpportunityStatusChanged> StatusChanges => _statusChanges;
+
+    /// <summary>
+    /// Returns <see cref="StatusChanges"/> and forgets them, once they are on their way.
+    /// </summary>
+    public IReadOnlyList<OpportunityStatusChanged> TakeStatusChanges()
+    {
+        var taken = _statusChanges.ToList();
+        _statusChanges.Clear();
+        return taken;
+    }
 
     /// <summary>
     /// A posting enters the funnel: as <see cref="OpportunityStatus.New"/> when it was found
@@ -214,9 +231,10 @@ public sealed class Opportunity
             throw new DomainRuleException($"{to} is not earlier than {Status}.");
         }
 
-        foreach (var undone in _transitions.Where(t => !t.Voided).Reverse().TakeWhile(t => StatusAfter(t) > to).ToList())
+        var undone = _transitions.Where(t => !t.Voided).Reverse().TakeWhile(t => StatusAfter(t) > to).ToList();
+        foreach (var transition in undone)
         {
-            undone.Void();
+            transition.Void();
         }
 
         if (to < OpportunityStatus.Applied)
@@ -224,7 +242,7 @@ public sealed class Opportunity
             AppliedAt = null;
         }
 
-        Record(new Transition(Status, to, discardReason: null, at, actor));
+        Record(new Transition(Status, to, discardReason: null, at, actor), voidedEarlierTransitions: undone.Count > 0);
         Status = to;
     }
 
@@ -317,11 +335,23 @@ public sealed class Opportunity
     private static OpportunityStatus StatusAfter(Transition transition) =>
         transition.ToStatus == OpportunityStatus.Discarded ? transition.FromStatus : transition.ToStatus;
 
-    private void Record(Transition transition)
+    private void Record(Transition transition, bool voidedEarlierTransitions = false)
     {
         _statusEnteredAt = EnteredAt(transition);
         _transitions.Add(transition);
         MarkChanged(transition.OccurredAt);
+        _statusChanges.Add(new OpportunityStatusChanged(
+            Guid.CreateVersion7(transition.OccurredAt),
+            TenantId,
+            Id,
+            Version,
+            transition.OccurredAt,
+            transition.Id,
+            transition.FromStatus,
+            transition.ToStatus,
+            transition.DiscardReason,
+            transition.Actor,
+            voidedEarlierTransitions));
     }
 
     // When the Opportunity entered the Status <paramref name="transition"/> brought it to: then,

@@ -4,10 +4,17 @@
     <PackageReference Include="Dapper" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="RabbitMQ.Client" />
+  </ItemGroup>
+
+  <!-- The outbox publisher is a hosted service with options, as the API that runs it. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\JobFunnel.Funnel.Application\JobFunnel.Funnel.Application.csproj" />
+    <ProjectReference Include="..\..\shared\JobFunnel.Messaging\JobFunnel.Messaging.csproj" />
   </ItemGroup>
 
 </Project>

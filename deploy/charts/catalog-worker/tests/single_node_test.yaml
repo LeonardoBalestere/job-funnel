@@ -1,0 +1,22 @@
+suite: single-node environment
+values:
+  - ../../../environments/single-node/catalog-worker.yaml
+set:
+  image.repository: registry.example/catalog-worker
+  image.tag: abc123
+release:
+  name: catalog-worker
+  namespace: job-funnel
+tests:
+  - it: uses the cluster's MongoDB, RabbitMQ and Alloy
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: RabbitMq__Host, value: rabbitmq }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4317" }
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content: { secretRef: { name: catalog-worker-parameters } }

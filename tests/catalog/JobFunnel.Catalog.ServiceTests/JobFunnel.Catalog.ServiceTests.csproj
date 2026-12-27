@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Testcontainers.MongoDb" />
+    <PackageReference Include="Testcontainers.RabbitMq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\catalog\JobFunnel.Catalog.Api\JobFunnel.Catalog.Api.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\shared\JobFunnel.Testing\JobFunnel.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="JobFunnel.Testing" />
+  </ItemGroup>
+
+</Project>

@@ -45,6 +45,9 @@ public sealed class FunnelService : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
+        // Every derived factory is a host of its own; without this, each one watches its
+        // appsettings files, and the tests' hosts exhaust the runner's inotify instances.
+        Environment.SetEnvironmentVariable("DOTNET_hostBuilder__reloadConfigOnChange", "false");
         await _sqlServer.StartAsync();
         ConnectionString = new SqlConnectionStringBuilder(_sqlServer.GetConnectionString()) { InitialCatalog = "Funnel" }.ConnectionString;
 
@@ -88,10 +91,16 @@ public sealed class FunnelService : IAsyncLifetime
     /// A client signed in as the owner, with <paramref name="tenant"/> as the owner's tenant, so a
     /// test can write through the API without sharing the owner's data with other tests.
     /// </summary>
-    public HttpClient SignedInAs(TenantId tenant)
+    public HttpClient SignedInAs(TenantId tenant) => SignedInAs(tenant, Factory);
+
+    /// <summary>
+    /// As <see cref="SignedInAs(TenantId)"/>, through a factory derived from <see cref="Factory"/>.
+    /// </summary>
+    public static HttpClient SignedInAs(TenantId tenant, WebApplicationFactory<Program> factory)
     {
+        ArgumentNullException.ThrowIfNull(factory);
 #pragma warning disable CA2000 // A derived factory is disposed with the one it derives from.
-        var client = Factory
+        var client = factory
             .WithWebHostBuilder(builder => builder.UseSetting("Tenancy:OwnerSubject", tenant.ToString()))
             .CreateClient();
 #pragma warning restore CA2000

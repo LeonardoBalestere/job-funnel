@@ -1,0 +1,38 @@
+# Defaults for every environment. Per-environment values live in deploy/environments/, and the
+# deployment sets the credentials' checksum.
+
+image:
+  # Catalog's service tests run against the same image (tests/catalog/JobFunnel.Catalog.ServiceTests).
+  repository: mongo
+  tag: 8.0.40-noble
+  pullPolicy: IfNotPresent
+
+# The budget of deploy/recovery.md: 1024 MiB, requested in full. WiredTiger's cache would otherwise
+# take half of the memory above 1 GB that the container sees, so it is capped well below the limit;
+# connections, the oplog and the bootstrap's shell use the rest.
+resources:
+  requests:
+    cpu: 50m
+    memory: 1024Mi
+  limits:
+    cpu: "1"
+    memory: 1024Mi
+wiredTigerCacheSizeGB: 0.5
+
+# A replica set of one member: the outbox writes a document and its event in one transaction, which
+# MongoDB allows only on a replica set (ADR 0006). The deployment initiates it.
+replicaSet: rs0
+
+storage:
+  # The storage class of the data volume. Empty: the cluster's default.
+  className: ""
+  size: 2Gi
+
+credentials:
+  # An existing Secret with MONGO_INITDB_ROOT_USERNAME and MONGO_INITDB_ROOT_PASSWORD, the root user
+  # MongoDB creates on its first start; keyfile, which a replica set with authentication needs; and
+  # CATALOG_USERNAME and CATALOG_PASSWORD, Catalog's own user, which the bootstrap creates. The
+  # deployment generates it.
+  secretName: ""
+  # A digest of the Secret's contents, so a changed secret restarts the pod.
+  checksum: ""

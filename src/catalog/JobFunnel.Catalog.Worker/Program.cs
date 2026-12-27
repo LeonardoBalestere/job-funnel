@@ -1,0 +1,35 @@
+using JobFunnel.Catalog.Infrastructure;
+using JobFunnel.Catalog.Infrastructure.Health;
+using JobFunnel.Catalog.Infrastructure.Telemetry;
+using Serilog;
+using Serilog.Formatting.Compact;
+
+// Catalog's worker: publishes the outbox to the broker. It serves only its health checks, for the
+// probes. Recataloging joins it with the taxonomy (phase 3).
+const string ServiceName = "catalog-worker";
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddSerilog(
+    (services, logger) => logger
+        .ReadFrom.Configuration(builder.Configuration)
+        .ReadFrom.Services(services)
+        .Enrich.FromLogContext()
+        .WriteTo.Console(new RenderedCompactJsonFormatter())
+        .WriteToCatalogTelemetry(builder.Configuration, ServiceName),
+    preserveStaticLogger: true);
+
+builder.Services.AddCatalogTelemetry(builder.Configuration, ServiceName);
+builder.Services.AddCatalogInfrastructure(builder.Configuration);
+builder.Services.AddCatalogIndexes();
+builder.Services.AddCatalogOutboxPublisher(builder.Configuration);
+builder.Services.AddCatalogHealthChecks();
+
+var app = builder.Build();
+app.MapCatalogHealthChecks();
+await app.RunAsync();
+
+/// <summary>
+/// The entry point, public so the service tests can host it.
+/// </summary>
+public partial class Program;

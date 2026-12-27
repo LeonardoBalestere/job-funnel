@@ -1,0 +1,6 @@
+apiVersion: v2
+name: catalog-worker
+description: The Catalog service's worker, which publishes Catalog's outbox and consumes its events
+type: application
+# The chart is versioned with the repository; the image tag, set at deployment, is the commit.
+version: 0.1.0

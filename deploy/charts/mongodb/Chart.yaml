@@ -1,0 +1,6 @@
+apiVersion: v2
+name: mongodb
+description: MongoDB, as a single-node replica set, the data store of Catalog and Dashboard (ADR 0006)
+type: application
+# The chart is versioned with the repository; the MongoDB image is pinned in values.yaml.
+version: 0.1.0

@@ -40,3 +40,12 @@ tests:
       - contains:
           path: spec.jobTemplate.spec.template.spec.initContainers[0].env
           content: { name: DATABASE, value: Funnel }
+
+  - it: reports backups to Alloy in the namespace, by the name the node's network resolves
+    template: templates/backup-cronjob.yaml
+    set:
+      backup.region: us-east-1
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: { name: TELEMETRY_ENDPOINT, value: alloy.job-funnel.svc.cluster.local:4318 }

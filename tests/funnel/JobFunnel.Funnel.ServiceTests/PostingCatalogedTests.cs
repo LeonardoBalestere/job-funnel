@@ -1,0 +1,248 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
+using JobFunnel.Funnel.Application.Opportunities;
+using JobFunnel.Funnel.Application.Tenancy;
+using JobFunnel.Funnel.Domain.Postings;
+using JobFunnel.Funnel.Domain.Tenancy;
+using JobFunnel.Funnel.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace JobFunnel.Funnel.ServiceTests;
+
+/// <summary>
+/// Funnel consumes Catalog's <c>PostingCataloged</c> and puts the posting into the event's tenant's
+/// funnel (Funnel rule 1), once, however often the event is delivered.
+/// </summary>
+[Collection(SharedBroker.Name)]
+public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.Broker broker)
+{
+    private const string RoutingKey = "catalog.posting-cataloged";
+
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    private WebApplicationFactory<Program> Consuming => broker.Publishing(service);
+
+    // Starts the consuming host and waits until its consumer is on the queue, so nothing is
+    // published before the queue is there to receive it.
+    private async Task ConsumingAsync()
+    {
+        _ = Consuming.Services;
+        await broker.WaitForConsumerAsync("funnel.posting-cataloged");
+    }
+
+    private static JsonObject Cataloged(TenantId tenant, string origin = "AutomatedSearch", string? url = null, Guid? id = null)
+    {
+        var link = new Uri(url ?? Postings.NewLink());
+        var manual = origin == "Manual";
+        return new JsonObject
+        {
+            ["id"] = (id ?? Guid.CreateVersion7()).ToString(),
+            ["tenantId"] = tenant.ToString(),
+            ["occurredAt"] = "2026-12-27T03:00:00+00:00",
+            ["postingId"] = NormalizedLink.Of(link).PostingId,
+            ["postingVersion"] = 1,
+            ["url"] = link.ToString(),
+            ["title"] = "Platform Engineer",
+            ["company"] = "Fictitious Ltd",
+            ["location"] = "Lisbon, Portugal",
+            ["workMode"] = "Remote",
+            ["level"] = "Senior",
+            ["international"] = true,
+            ["salaryText"] = "EUR 65k",
+            ["channel"] = "Example Board",
+            ["origin"] = origin,
+            ["fitScore"] = manual ? null : 77,
+            ["fitReason"] = manual ? null : "Fictitious",
+            ["publishedAt"] = "2026-12-01",
+            ["terms"] = new JsonArray(".NET", "RabbitMQ"),
+        };
+    }
+
+    private async Task<JsonArray> ListWhenAsync(TenantId tenant, Func<JsonArray, bool> condition)
+    {
+        using var client = FunnelService.SignedInAs(tenant, Consuming);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        while (true)
+        {
+            var list = await FunnelApi.ListAsync(client);
+            if (condition(list))
+            {
+                return list;
+            }
+
+            await Task.Delay(100, timeout.Token);
+        }
+    }
+
+    private Task<int> ProcessedAsync(TenantId tenant, string eventId) =>
+        MessagingTests.Broker.CountAsync(service, tenant, $"SELECT COUNT(*) FROM funnel.ProcessedEvents WHERE Id = '{Guid.Parse(eventId)}'");
+
+    [Theory]
+    [InlineData("AutomatedSearch", "New")]
+    [InlineData("EmailAlert", "New")]
+    [InlineData("Manual", "ToApply")]
+    public async Task A_cataloged_posting_enters_its_tenants_funnel_as_its_origin_decides(string origin, string status)
+    {
+        var tenant = Opportunities.NewTenant();
+        var cataloged = Cataloged(tenant, origin);
+        await ConsumingAsync();
+
+        await broker.PublishAsync(RoutingKey, cataloged.ToJsonString());
+
+        var list = await ListWhenAsync(tenant, l => l.Count == 1);
+        var item = list.Single()!;
+        ((string?)item["postingId"]).ShouldBe((string?)cataloged["postingId"]);
+        ((string?)item["status"]).ShouldBe(status);
+        ((string?)item["title"]).ShouldBe("Platform Engineer");
+        (await ProcessedAsync(tenant, (string)cataloged["id"]!)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_redelivered_event_changes_nothing()
+    {
+        var tenant = Opportunities.NewTenant();
+        var cataloged = Cataloged(tenant);
+        await ConsumingAsync();
+
+        await broker.PublishAsync(RoutingKey, cataloged.ToJsonString());
+        await ListWhenAsync(tenant, l => l.Count == 1);
+        await broker.PublishAsync(RoutingKey, cataloged.ToJsonString());
+        await WaitUntilQueueIsEmptyAsync();
+
+        (await ListWhenAsync(tenant, _ => true)).Count.ShouldBe(1);
+        (await ProcessedAsync(tenant, (string)cataloged["id"]!)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task An_event_for_a_posting_already_in_the_funnel_keeps_the_opportunity_and_is_recorded()
+    {
+        var tenant = Opportunities.NewTenant();
+        var link = Postings.NewLink();
+        await ConsumingAsync();
+        using var client = FunnelService.SignedInAs(tenant, Consuming);
+        var registered = await FunnelApi.RegisterAsync(client, Postings.Manual(link));
+        var cataloged = Cataloged(tenant, url: link);
+
+        await broker.PublishAsync(RoutingKey, cataloged.ToJsonString());
+        await WaitUntilAsync(async () => await ProcessedAsync(tenant, (string)cataloged["id"]!) == 1);
+
+        var list = await FunnelApi.ListAsync(client);
+        list.Count.ShouldBe(1);
+        ((string?)list.Single()!["id"]).ShouldBe(registered);
+    }
+
+    [Fact]
+    public async Task An_event_reaches_only_its_own_tenant()
+    {
+        var tenant = Opportunities.NewTenant();
+        var other = Opportunities.NewTenant();
+        var cataloged = Cataloged(tenant);
+        await ConsumingAsync();
+
+        await broker.PublishAsync(RoutingKey, cataloged.ToJsonString());
+        await ListWhenAsync(tenant, l => l.Count == 1);
+
+        using var otherClient = FunnelService.SignedInAs(other, Consuming);
+        (await FunnelApi.ListAsync(otherClient)).Count.ShouldBe(0);
+        (await ProcessedAsync(other, (string)cataloged["id"]!)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task An_unreadable_event_is_dead_lettered_and_does_not_block_the_next()
+    {
+        var tenant = Opportunities.NewTenant();
+        await ConsumingAsync();
+        var before = await DeadLettersAsync();
+
+        await broker.PublishAsync(RoutingKey, "{ not json");
+        await broker.PublishAsync(RoutingKey, Cataloged(tenant).ToJsonString());
+
+        await ListWhenAsync(tenant, l => l.Count == 1);
+        await WaitUntilAsync(async () => await DeadLettersAsync() == before + 1);
+    }
+
+    [Fact]
+    public async Task Processing_continues_the_trace_of_the_publication()
+    {
+        var tenant = Opportunities.NewTenant();
+        var trace = ActivityTraceId.CreateRandom();
+        var spans = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == Infrastructure.Messaging.FunnelMessaging.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                lock (spans)
+                {
+                    spans.Add(activity);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        await ConsumingAsync();
+
+        await broker.PublishAsync(RoutingKey, Cataloged(tenant).ToJsonString(), new Dictionary<string, object?>
+        {
+            ["traceparent"] = Encoding.UTF8.GetBytes($"00-{trace}-{ActivitySpanId.CreateRandom()}-01"),
+        });
+        await ListWhenAsync(tenant, l => l.Count == 1);
+
+        await WaitUntilAsync(() =>
+        {
+            lock (spans)
+            {
+                return Task.FromResult(spans.Any(s => s.Kind == ActivityKind.Consumer && s.TraceId == trace));
+            }
+        });
+    }
+
+    [Fact]
+    public async Task A_second_opportunity_refused_inside_the_consumers_transaction_leaves_the_processed_record_to_commit()
+    {
+        // The path RegisterPostingHandler takes when another registration wins the race: the
+        // repository's insert is refused by the unique index on the posting, inside the
+        // consumer's transaction, after the processed-event record was written.
+        var tenant = Opportunities.NewTenant();
+        var existing = Opportunities.Register(tenant);
+        await service.ArrangeAsync(tenant, existing);
+        var eventId = Guid.CreateVersion7();
+
+        await using (var scope = Consuming.Services.CreateAsyncScope())
+        {
+            scope.ServiceProvider.GetRequiredService<TenantScope>().Bind(tenant);
+            var db = scope.ServiceProvider.GetRequiredService<FunnelDbContext>();
+            await using var transaction = await db.Database.BeginTransactionAsync(Cancellation);
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO funnel.ProcessedEvents (Id, TenantId, Type, ProcessedAt) VALUES ({eventId}, {tenant.Value}, 'PostingCataloged', SYSDATETIMEOFFSET())",
+                Cancellation);
+
+            var second = Domain.Opportunities.Opportunity.Register(tenant, existing.PostingId, Opportunities.Snapshot("Another"), Opportunities.Found);
+            (await scope.ServiceProvider.GetRequiredService<IOpportunityRepository>().TryAddAsync(second, Cancellation)).ShouldBeFalse();
+
+            await transaction.CommitAsync(Cancellation);
+        }
+
+        (await ProcessedAsync(tenant, eventId.ToString())).ShouldBe(1);
+        (await MessagingTests.Broker.CountAsync(service, tenant, "SELECT COUNT(*) FROM funnel.Opportunities")).ShouldBe(1);
+    }
+
+    private Task<uint> DeadLettersAsync() => broker.MessageCountAsync("funnel.posting-cataloged.dead");
+
+    private async Task WaitUntilQueueIsEmptyAsync() =>
+        await WaitUntilAsync(async () => await broker.MessageCountAsync("funnel.posting-cataloged") == 0);
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        while (!await condition())
+        {
+            await Task.Delay(100, timeout.Token);
+        }
+    }
+}

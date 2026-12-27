@@ -1,15 +1,34 @@
 <Solution>
   <Folder Name="/src/" />
+  <Folder Name="/src/catalog/">
+    <Project Path="src/catalog/JobFunnel.Catalog.Api/JobFunnel.Catalog.Api.csproj" />
+    <Project Path="src/catalog/JobFunnel.Catalog.Application/JobFunnel.Catalog.Application.csproj" />
+    <Project Path="src/catalog/JobFunnel.Catalog.Domain/JobFunnel.Catalog.Domain.csproj" />
+    <Project Path="src/catalog/JobFunnel.Catalog.Infrastructure/JobFunnel.Catalog.Infrastructure.csproj" />
+    <Project Path="src/catalog/JobFunnel.Catalog.Worker/JobFunnel.Catalog.Worker.csproj" />
+  </Folder>
   <Folder Name="/src/funnel/">
     <Project Path="src/funnel/JobFunnel.Funnel.Api/JobFunnel.Funnel.Api.csproj" />
     <Project Path="src/funnel/JobFunnel.Funnel.Application/JobFunnel.Funnel.Application.csproj" />
     <Project Path="src/funnel/JobFunnel.Funnel.Domain/JobFunnel.Funnel.Domain.csproj" />
     <Project Path="src/funnel/JobFunnel.Funnel.Infrastructure/JobFunnel.Funnel.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/shared/">
+    <Project Path="src/shared/JobFunnel.Hosting/JobFunnel.Hosting.csproj" />
+    <Project Path="src/shared/JobFunnel.Messaging/JobFunnel.Messaging.csproj" />
+  </Folder>
   <Folder Name="/tests/" />
+  <Folder Name="/tests/catalog/">
+    <Project Path="tests/catalog/JobFunnel.Catalog.ArchitectureTests/JobFunnel.Catalog.ArchitectureTests.csproj" />
+    <Project Path="tests/catalog/JobFunnel.Catalog.ServiceTests/JobFunnel.Catalog.ServiceTests.csproj" />
+    <Project Path="tests/catalog/JobFunnel.Catalog.UnitTests/JobFunnel.Catalog.UnitTests.csproj" />
+  </Folder>
   <Folder Name="/tests/funnel/">
     <Project Path="tests/funnel/JobFunnel.Funnel.ArchitectureTests/JobFunnel.Funnel.ArchitectureTests.csproj" />
     <Project Path="tests/funnel/JobFunnel.Funnel.ServiceTests/JobFunnel.Funnel.ServiceTests.csproj" />
     <Project Path="tests/funnel/JobFunnel.Funnel.UnitTests/JobFunnel.Funnel.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/shared/">
+    <Project Path="tests/shared/JobFunnel.Testing/JobFunnel.Testing.csproj" />
   </Folder>
 </Solution>

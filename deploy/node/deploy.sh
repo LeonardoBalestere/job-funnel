@@ -13,7 +13,8 @@
 #
 # The service's secrets are the parameters under /job-funnel/<release>/: each becomes an
 # environment variable named after the last part of the parameter's name. The data stores the
-# service uses are deployed before it, each with its own parameters under /job-funnel/<store>/.
+# service uses are deployed before it, each with its own parameters under /job-funnel/<store>/;
+# RabbitMQ's and MongoDB's credentials are generated on the node instead.
 set -Eeuo pipefail
 
 : "${RELEASE:?}" "${ENVIRONMENT:?}" "${IMAGE_REPOSITORY:?}" "${IMAGE_TAG:?}" "${API_HOSTNAME:?}" "${AWS_REGION:?}"
@@ -21,9 +22,24 @@ set -Eeuo pipefail
 HELM_VERSION=v3.22.1
 CERT_MANAGER_VERSION=v1.21.3
 NAMESPACE=job-funnel
+# Grafana Alloy, which forwards every service's telemetry to Grafana Cloud, and the parameters
+# that say where to and as whom. Until they are in Parameter Store, it is not deployed.
+ALLOY_RELEASE=alloy
+ALLOY_CHART_VERSION=1.17.0
+ALLOY_REQUIRED_PARAMETERS=(GRAFANA_CLOUD_OTLP_ENDPOINT GRAFANA_CLOUD_INSTANCE_ID GRAFANA_CLOUD_API_TOKEN)
 # The data stores every service shares, with the parameters each cannot start without.
 SQL_SERVER_RELEASE=sql-server
 SQL_SERVER_REQUIRED_PARAMETERS=(MSSQL_SA_PASSWORD)
+RABBITMQ_RELEASE=rabbitmq
+# RabbitMQ's user, which every service connects as. Its password is generated on the node, once,
+# and lives only in this Secret, on the data volume with the broker's own data.
+RABBITMQ_CREDENTIALS=rabbitmq-credentials
+RABBITMQ_USER=job-funnel
+# MongoDB, a replica set of one member. Its root user, the replica set's key file and Catalog's
+# user are generated on the node, once, as RabbitMQ's credentials.
+MONGODB_RELEASE=mongodb
+MONGODB_CREDENTIALS=mongodb-credentials
+MONGODB_CATALOG_USER=catalog
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
@@ -137,6 +153,18 @@ for parameter in json.load(sys.stdin) or []:
   rm -rf "$dir"
 }
 
+# Prints which of the named parameters under /job-funnel/<release>/ are not in Parameter Store.
+missing_parameters() {
+  local release=$1
+  aws ssm get-parameters-by-path --path "/job-funnel/$release" --output json \
+    --query 'Parameters[].{Name: Name}' |
+    python3 -c '
+import json, sys
+present = {parameter["Name"].rsplit("/", 1)[-1] for parameter in json.load(sys.stdin) or []}
+print(" ".join(key for key in sys.argv[1:] if key not in present))
+' "${@:2}"
+}
+
 secrets_checksum() {
   kubectl get secret "$1-parameters" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1
 }
@@ -154,6 +182,98 @@ deploy_sql_server() {
     --set-string "secrets.checksum=$(secrets_checksum "$SQL_SERVER_RELEASE")" \
     --set-string "backup.region=$AWS_REGION" \
     --atomic --wait --timeout 10m --history-max 5
+}
+
+# Alloy receives OTLP from the services in the namespace and sends it to Grafana Cloud. Without
+# its parameters it is left as it is, or not installed, and the services' telemetry goes nowhere,
+# which they tolerate: the deployment says so and goes on.
+deploy_alloy() {
+  local missing
+  missing=$(missing_parameters "$ALLOY_RELEASE" "${ALLOY_REQUIRED_PARAMETERS[@]}")
+  if [[ -n "$missing" ]]; then
+    log "not deploying Alloy: missing parameters under /job-funnel/$ALLOY_RELEASE: $missing; see deploy/README.md"
+    return 0
+  fi
+
+  sync_secrets "$ALLOY_RELEASE" "${ALLOY_REQUIRED_PARAMETERS[@]}"
+  log "deploying Alloy $ALLOY_CHART_VERSION"
+  helm upgrade --install "$ALLOY_RELEASE" alloy \
+    --repo https://grafana.github.io/helm-charts --version "$ALLOY_CHART_VERSION" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$ALLOY_RELEASE.yaml" \
+    --set-string "controller.podAnnotations.job-funnel/secrets-checksum=$(secrets_checksum "$ALLOY_RELEASE")" \
+    --atomic --wait --timeout 5m --history-max 5
+}
+
+# Creates RabbitMQ's credentials the first time; afterwards they are left as they are, since the
+# broker creates its user only on its first start. The password goes through a file only this
+# script can read, never through the command line or the output.
+ensure_rabbitmq_credentials() {
+  if kubectl get secret "$RABBITMQ_CREDENTIALS" --namespace "$NAMESPACE" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "generating RabbitMQ's credentials"
+  local dir
+  dir=$(mktemp -d)
+  chmod 700 "$dir"
+  printf '%s' "$RABBITMQ_USER" >"$dir/RABBITMQ_DEFAULT_USER"
+  python3 -c 'import secrets, sys; open(sys.argv[1], "w").write(secrets.token_hex(24))' "$dir/RABBITMQ_DEFAULT_PASS"
+  kubectl create secret generic "$RABBITMQ_CREDENTIALS" --namespace "$NAMESPACE" --from-file="$dir" \
+    --dry-run=client --output yaml | apply
+  rm -rf "$dir"
+}
+
+# RabbitMQ, on its persistent volume. Unchanged, it is a no-op; changed, the one pod is replaced,
+# and the services' events wait in their outboxes for the minute it takes. Waits until it accepts
+# connections.
+deploy_rabbitmq() {
+  ensure_rabbitmq_credentials
+  log "deploying RabbitMQ"
+  helm upgrade --install "$RABBITMQ_RELEASE" "$DEPLOY_DIR/charts/$RABBITMQ_RELEASE" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$RABBITMQ_RELEASE.yaml" \
+    --set-string "credentials.checksum=$(kubectl get secret "$RABBITMQ_CREDENTIALS" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1)" \
+    --atomic --wait --timeout 10m --history-max 5
+}
+
+# Creates MongoDB's credentials the first time; afterwards they are left as they are, since MongoDB
+# creates its root user only on its first start, and the bootstrap creates Catalog's user only
+# once. Hexadecimal, so they need no escaping in a connection string and suit a key file.
+ensure_mongodb_credentials() {
+  if kubectl get secret "$MONGODB_CREDENTIALS" --namespace "$NAMESPACE" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "generating MongoDB's credentials"
+  local dir
+  dir=$(mktemp -d)
+  chmod 700 "$dir"
+  printf '%s' root >"$dir/MONGO_INITDB_ROOT_USERNAME"
+  printf '%s' "$MONGODB_CATALOG_USER" >"$dir/CATALOG_USERNAME"
+  python3 -c '
+import secrets, sys
+directory = sys.argv[1]
+for key, size in (("MONGO_INITDB_ROOT_PASSWORD", 24), ("CATALOG_PASSWORD", 24), ("keyfile", 48)):
+    with open(f"{directory}/{key}", "w") as file:
+        file.write(secrets.token_hex(size))
+' "$dir"
+  kubectl create secret generic "$MONGODB_CREDENTIALS" --namespace "$NAMESPACE" --from-file="$dir" \
+    --dry-run=client --output yaml | apply
+  rm -rf "$dir"
+}
+
+# MongoDB, on its persistent volume. Unchanged, it is a no-op; changed, the one pod is replaced.
+# Then the bootstrap in the pod (charts/mongodb/templates/configmap.yaml) initiates the replica
+# set the first time and creates Catalog's user; each step is a no-op once done.
+deploy_mongodb() {
+  ensure_mongodb_credentials
+  log "deploying MongoDB"
+  helm upgrade --install "$MONGODB_RELEASE" "$DEPLOY_DIR/charts/$MONGODB_RELEASE" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$MONGODB_RELEASE.yaml" \
+    --set-string "credentials.checksum=$(kubectl get secret "$MONGODB_CREDENTIALS" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1)" \
+    --atomic --wait --timeout 10m --history-max 5
+  kubectl exec "$MONGODB_RELEASE-0" --namespace "$NAMESPACE" --container mongodb -- \
+    mongosh --quiet --file /etc/job-funnel/bootstrap.js
 }
 
 deploy_service() {
@@ -178,6 +298,9 @@ wait_for_cluster
 install_helm
 deploy_platform
 kubectl create namespace "$NAMESPACE" --dry-run=client --output yaml | apply
+deploy_alloy
 deploy_sql_server
+deploy_rabbitmq
+deploy_mongodb
 deploy_service
 log "deployed $RELEASE at $IMAGE_TAG"

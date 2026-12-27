@@ -13,6 +13,14 @@ set -Eeuo pipefail
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 trap 'log "ERROR: the upload of the backups failed"' ERR
+# shellcheck source=SCRIPTDIR/report.sh
+source "$(dirname "${BASH_SOURCE[0]}")/report.sh"
+# The run's outcome: the upload is its last step.
+on_exit() {
+  local status=$?
+  if [[ $status -eq 0 ]]; then report_success; else report_failure upload "$status"; fi
+}
+trap on_exit EXIT
 
 : "${BACKUP_DIRECTORY:?}"
 if [[ -z "${BACKUP_BUCKET:-}" ]]; then

@@ -1,0 +1,48 @@
+# Defaults for every environment. Per-environment values live in deploy/environments/, and the
+# deployment sets the image and the secrets. The worker has no ingress: the deployment's
+# ingress.host is ignored.
+
+image:
+  # The ECR repository, such as <account>.dkr.ecr.<region>.amazonaws.com/job-funnel/catalog-worker.
+  repository: ""
+  # The commit the image was built from. Required: tags are immutable, so it names exactly what runs.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# The budget of deploy/recovery.md: 256 MiB, requested in full, as the Funnel API. .NET sizes its
+# heap from the limit. CPU is requested modestly and capped, so the process cannot starve the data
+# stores.
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi
+
+secrets:
+  # An existing Secret whose keys become environment variables. The deployment creates it from
+  # Parameter Store; nothing secret is in values.
+  name: ""
+  # A digest of the Secret's contents, so a changed secret restarts the pods.
+  checksum: ""
+
+database:
+  # The MongoDB replica set's seed host and name. Empty: no connection string is set, and the
+  # process does not start.
+  host: ""
+  replicaSet: rs0
+  # The Secret with CATALOG_USERcatalog-worker and CATALOG_PASSWORD, Catalog's MongoDB user, which the
+  # deployment generates.
+  credentialsSecret: ""
+
+messaging:
+  # The broker's host in the namespace. Empty: nothing is published, and the events wait in the
+  # outbox.
+  host: ""
+  # The Secret with RABBITMQ_DEFAULT_USER and RABBITMQ_DEFAULT_PASS, the broker's credentials,
+  # which the deployment generates.
+  credentialsSecret: ""
+
+# Non-secret environment variables, as name: value.
+env: {}
