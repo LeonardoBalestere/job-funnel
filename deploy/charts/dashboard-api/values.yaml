@@ -43,6 +43,12 @@ messaging:
   # which the deployment generates.
   credentialsSecret: ""
 
+cache:
+  # Redis's host in the namespace. Empty: nothing is cached, and every summary is computed.
+  host: ""
+  # The Secret with REDIS_PASSWORD, which the deployment generates.
+  credentialsSecret: ""
+
 # Non-secret environment variables, as name: value.
 env: {}
 

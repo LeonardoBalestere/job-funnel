@@ -1,12 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
+  <PropertyGroup>
+    <!-- The OpenAPI document is generated at build only when asked for, as the pipeline does:
+         dotnet build -p:OpenApiGenerateDocuments=true -->
+    <OpenApiGenerateDocuments Condition="'$(OpenApiGenerateDocuments)' == ''">false</OpenApiGenerateDocuments>
+    <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)/../../../artifacts/openapi</OpenApiDocumentsDirectory>
+    <OpenApiGenerateDocumentsOptions>--file-name dashboard</OpenApiGenerateDocumentsOptions>
+  </PropertyGroup>
+
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" PrivateAssets="all" />
     <PackageReference Include="MongoDB.Driver" />
     <PackageReference Include="RabbitMQ.Client" />
+    <PackageReference Include="StackExchange.Redis" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\JobFunnel.Dashboard.Domain\JobFunnel.Dashboard.Domain.csproj" />
+    <ProjectReference Include="..\..\shared\JobFunnel.Hosting\JobFunnel.Hosting.csproj" />
     <ProjectReference Include="..\..\shared\JobFunnel.Messaging\JobFunnel.Messaging.csproj" />
     <ProjectReference Include="..\..\shared\JobFunnel.Telemetry\JobFunnel.Telemetry.csproj" />
   </ItemGroup>

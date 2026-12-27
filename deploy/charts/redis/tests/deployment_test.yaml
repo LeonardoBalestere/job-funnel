@@ -1,0 +1,62 @@
+suite: deployment
+templates:
+  - templates/deployment.yaml
+release:
+  name: redis
+set:
+  credentials.secretName: redis-credentials
+tests:
+  - it: refuses to render without its credentials
+    set:
+      credentials.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: credentials.secretName is required
+
+  - it: is limited to 256 MiB, requested in full, with its data capped at 128 MB and evicted least recently used first
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 256Mi
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 256Mi
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [--maxmemory, 128mb, --maxmemory-policy, allkeys-lru, --save, "", --appendonly, "no", --requirepass, $(REDIS_PASSWORD)]
+
+  - it: keeps nothing across a restart, and is replaced rather than rolled
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.template.spec.volumes[0].emptyDir.sizeLimit
+          value: 16Mi
+      - notExists:
+          path: spec.volumeClaimTemplates
+
+  - it: requires the password from its Secret
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REDIS_PASSWORD
+            valueFrom: { secretKeyRef: { name: redis-credentials, key: REDIS_PASSWORD } }
+
+  - it: restarts when its Secret changes
+    set:
+      credentials.checksum: abc
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["job-funnel/secrets-checksum"]
+          value: abc
+
+  - it: runs as the image's non-root user, on a read-only root file system
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 999
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true

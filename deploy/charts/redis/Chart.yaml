@@ -1,0 +1,6 @@
+apiVersion: v2
+name: redis
+description: Redis, Dashboard's cache of computed metrics (ADR 0006); nothing in it outlives a restart
+type: application
+# The chart is versioned with the repository.
+version: 0.1.0

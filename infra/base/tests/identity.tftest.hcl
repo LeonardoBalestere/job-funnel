@@ -102,6 +102,20 @@ run "catalog_trusts_the_same_pool_and_owner_as_funnel" {
   }
 }
 
+run "dashboard_trusts_the_same_pool_and_owner_as_funnel" {
+  command = plan
+
+  assert {
+    condition     = { for k, p in aws_ssm_parameter.dashboard_identity : k => p.value } == { for k, p in aws_ssm_parameter.funnel_identity : k => p.value }
+    error_message = "Dashboard must check the same tokens, of the same owner, as Funnel."
+  }
+
+  assert {
+    condition     = alltrue([for p in aws_ssm_parameter.dashboard_identity : startswith(p.name, "/job-funnel/dashboard-api/")])
+    error_message = "The parameters must be where the deployment reads Dashboard's API's."
+  }
+}
+
 run "the_personal_site_is_an_https_origin" {
   command = plan
 

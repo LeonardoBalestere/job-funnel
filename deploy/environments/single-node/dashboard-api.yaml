@@ -27,3 +27,8 @@ messaging:
   # The broker of this cluster (rabbitmq.yaml), with the credentials the deployment generates.
   host: rabbitmq
   credentialsSecret: rabbitmq-credentials
+
+cache:
+  # This cluster's Redis (redis.yaml), with the password the deployment generates.
+  host: redis
+  credentialsSecret: redis-credentials

@@ -119,6 +119,15 @@ resource "aws_ssm_parameter" "catalog_identity" {
   value = each.value
 }
 
+# Dashboard's API serves the same owner, and the demonstration to anyone, as Funnel's.
+resource "aws_ssm_parameter" "dashboard_identity" {
+  for_each = local.funnel_identity_parameters
+
+  name  = "/job-funnel/dashboard-api/${each.key}"
+  type  = "String"
+  value = each.value
+}
+
 # The search agent's MCP connector (ADR 0004): the owner signs it in, from Claude's connector
 # dialog, with the authorization code flow and PKCE, and its access token carries only the
 # ingestion scope. Cognito has no dynamic client registration (ADR 0009), so the client is entered

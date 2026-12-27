@@ -80,3 +80,26 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
           value: true
+
+  - it: caches in Redis with its generated password
+    set:
+      cache.host: redis
+      cache.credentialsSecret: redis-credentials
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REDIS_PASSWORD
+            valueFrom: { secretKeyRef: { name: redis-credentials, key: REDIS_PASSWORD } }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ConnectionStrings__Redis
+            value: redis:6379,password=$(REDIS_PASSWORD),abortConnect=false
+
+  - it: refuses a cache host without its credentials
+    set:
+      cache.host: redis
+    asserts:
+      - failedTemplate:
+          errorPattern: cache.credentialsSecret is required
