@@ -13,6 +13,7 @@ A merge to `main` puts the Funnel API, and then Catalog's API and worker, live o
 | [`pipeline/deploy.sh`](./pipeline/deploy.sh) | Runs in the pipeline: sends the deployment to the node and waits for it |
 | [`node/deploy.sh`](./node/deploy.sh) | Runs on the node: installs Helm, deploys cert-manager, the platform and SQL Server, copies the secrets, deploys the service |
 | [`restore/restore.sh`](./restore/restore.sh), [`node/restore.sh`](./node/restore.sh) | Restore SQL Server's database from its backups; see [`backups.md`](./backups.md) |
+| [`alerts/`](./alerts) | The owner's alerts in Grafana Cloud and the script that applies them; see [Alerts](#alerts) |
 | [`recovery/recovery.sh`](./recovery/recovery.sh), [`node/recovery.sh`](./node/recovery.sh) | The recovery drill, which interrupts the node on purpose, and the measurement of its memory; see [`recovery.md`](./recovery.md) |
 
 The images are built from [`src/funnel/JobFunnel.Funnel.Api/Dockerfile`](../src/funnel/JobFunnel.Funnel.Api/Dockerfile), [`src/catalog/JobFunnel.Catalog.Api/Dockerfile`](../src/catalog/JobFunnel.Catalog.Api/Dockerfile) and [`src/catalog/JobFunnel.Catalog.Worker/Dockerfile`](../src/catalog/JobFunnel.Catalog.Worker/Dockerfile): a chiseled ASP.NET runtime, with no shell, running as a non-root user.
@@ -70,7 +71,7 @@ Funnel sends its traces, metrics and logs over OTLP to Grafana Alloy, which forw
 
 The service exports only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, as [`environments/single-node/funnel-api.yaml`](./environments/single-node/funnel-api.yaml) sets it to `http://alloy:4317`; locally and in the tests, nothing leaves the process.
 
-Alloy runs as one pod, `alloy` in the `job-funnel` namespace, from Grafana's chart with [`environments/single-node/alloy.yaml`](./environments/single-node/alloy.yaml): it listens for OTLP over gRPC on port 4317, refuses data before it reaches its 192 MiB limit, and sends everything to Grafana Cloud's OTLP gateway. It scrapes nothing and reads no logs from the node. Its Grafana Cloud endpoint and credentials are parameters under `/job-funnel/alloy/`, which become the `alloy-parameters` Secret:
+Alloy runs as one pod, `alloy` in the `job-funnel` namespace, from Grafana's chart with [`environments/single-node/alloy.yaml`](./environments/single-node/alloy.yaml): it listens for OTLP over gRPC on port 4317, and over HTTP on 4318 for the backup job's reports ([Alerts](#alerts)), refuses data before it reaches its 192 MiB limit, and sends everything to Grafana Cloud's OTLP gateway. It scrapes nothing and reads no logs from the node. Its Grafana Cloud endpoint and credentials are parameters under `/job-funnel/alloy/`, which become the `alloy-parameters` Secret:
 
 | Parameter | What | Where in Grafana Cloud |
 |---|---|---|
@@ -87,6 +88,54 @@ aws ssm put-parameter --type SecureString --name /job-funnel/alloy/GRAFANA_CLOUD
 Until all three exist, the deployment says which are missing and does not deploy Alloy, and the service's telemetry is dropped; nothing else changes. Once they are there, the next deployment installs it: re-run the `Funnel API image and deployment` job of the last run on `main`.
 
 To check it: call `https://<api host>/v1/opportunities`, then in Grafana Cloud's **Explore**, find the trace in Tempo with `{resource.service.name="funnel-api"}`, its log lines in Loki with `{service_name="funnel-api"}` and the trace id, and the request rate in Prometheus with `http_server_request_duration_seconds_count{service_name="funnel-api"}`. On the node, `kubectl -n job-funnel logs deployment/alloy` shows what Alloy could not send.
+
+## Alerts
+
+Three alerts reach the owner by e-mail through Grafana Alerting, as code in [`alerts/rules.json`](./alerts/rules.json):
+
+| Alert | Fires when | Resolves when |
+|---|---|---|
+| **Funnel API is down** | More than half of Synthetic Monitoring's probes of `https://<api host>/health` failed over 5 minutes, for 2 minutes, or the check reports nothing | The probes succeed again |
+| **SQL Server backup failed** | A step of the hourly backup failed in the last 65 minutes; the alert names the step (`backup` or `upload`), the database and the exit status | An hour after the failure |
+| **No SQL Server backup for over two hours** | No upload succeeded for 2 h 10 min: catches the CronJob not running and reports that never arrive | A backup succeeds |
+
+Each run of the backup job reports its outcome through Alloy, over OTLP/HTTP on port 4318 ([`charts/sql-server/files/report.sh`](./charts/sql-server/files/report.sh)): on success, the gauge `job_funnel_backup_last_success_timestamp_seconds`; on failure, `job_funnel_backup_failed` with the step and the status, and an `ERROR` log line in Loki under `{service_name="sql-server-backup"}`. A report that cannot be sent never fails the backup. Until Alloy is deployed, nothing reports, and the staleness alert fires once the rules exist; so apply them after Alloy.
+
+### Setting them up
+
+Once the Grafana Cloud stack exists ([Observability](#observability)):
+
+1. In the stack, **Testing & synthetics → Synthetics → Add new check → API endpoint (HTTP)**. Job name `funnel-api-health`, target `https://<api host>/health`, frequency 1 minute, at least three probe locations, and under **Validation**, the body must match `^Healthy$`. Leave its own alerts off: the rule above is the one that notifies.
+2. **Administration → Users and access → Service accounts**: add one with the Editor role and a token for it.
+3. From any machine, no AWS needed:
+
+```sh
+read -rs GRAFANA_TOKEN && export GRAFANA_TOKEN   # paste the token; it is not echoed
+GRAFANA_URL=https://<stack>.grafana.net ALERT_EMAIL=<address> API_HOSTNAME=<api host> deploy/alerts/apply.sh
+```
+
+It creates the folder **Job Funnel**, the e-mail contact point **Job Funnel owner** and the rule group `job-funnel`, and updates them when run again. The rules stay editable in Grafana, but the next run puts back what `rules.json` says. Delete the service account's token afterwards if it is not needed again.
+
+### Seeing, silencing and testing them
+
+- **See**: **Alerting → Alert rules**, folder Job Funnel, with each rule's state and history.
+- **Silence**: **Alerting → Silences → New silence**, with the matcher `service=funnel-api` or `service=sql-server-backup` and a duration, for planned work such as restoring the database.
+- **Test the API alert**: edit the Synthetic Monitoring check's target to `https://<api host>/health-test`, which answers 404; within about 5 minutes the e-mail arrives. Put the target back, and the resolution e-mail follows.
+- **Test the backup alert**: run one backup of a database that does not exist, which fails its `backup` step, without retries:
+
+```sh
+sudo k3s kubectl -n job-funnel create job --from=cronjob/sql-server-backup sql-server-backup-alert-test --dry-run=client -o json |
+  python3 -c 'import json, sys
+job = json.load(sys.stdin)
+job["spec"]["backoffLimit"] = 0
+for variable in job["spec"]["template"]["spec"]["initContainers"][0]["env"]:
+    if variable["name"] == "DATABASE":
+        variable["value"] = "NoSuchDatabase"
+json.dump(job, sys.stdout)' |
+  sudo k3s kubectl apply -f -
+```
+
+The e-mail names the `backup` step and status 1 within a few minutes. Delete the job afterwards with `sudo k3s kubectl -n job-funnel delete job sql-server-backup-alert-test`; the alert resolves an hour later.
 
 ## HTTPS
 

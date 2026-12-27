@@ -1,0 +1,111 @@
+{
+  "title": "job-funnel",
+  "interval": 60,
+  "rules": [
+    {
+      "uid": "job-funnel-api-down",
+      "title": "Funnel API is down",
+      "condition": "C",
+      "for": "2m",
+      "noDataState": "Alerting",
+      "execErrState": "Error",
+      "labels": { "service": "funnel-api" },
+      "annotations": {
+        "summary": "https://API_HOSTNAME/health has not answered Healthy for 2 minutes",
+        "description": "More than half of Synthetic Monitoring's probes of the check funnel-api-health failed over the last 5 minutes, or the check reports nothing. See deploy/README.md, Alerts."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "PROMETHEUS_UID",
+          "relativeTimeRange": { "from": 600, "to": 0 },
+          "model": {
+            "refId": "A",
+            "instant": true,
+            "expr": "1 - sum(rate(probe_all_success_sum{job=\"funnel-api-health\"}[5m])) / sum(rate(probe_all_success_count{job=\"funnel-api-health\"}[5m]))"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "A",
+            "conditions": [{ "evaluator": { "type": "gt", "params": [0.5] } }]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "job-funnel-backup-failed",
+      "title": "SQL Server backup failed",
+      "condition": "C",
+      "for": "0s",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "labels": { "service": "sql-server-backup" },
+      "annotations": {
+        "summary": "The {{ $labels.step }} step of the backup of {{ $labels.database }} failed with status {{ $labels.status }}",
+        "description": "A run of the hourly backup CronJob failed in the last hour; the Job retries up to twice. Its log: kubectl -n job-funnel get jobs, then kubectl -n job-funnel logs job/<name> --all-containers; the error is also in Loki, {service_name=\"sql-server-backup\"}. See deploy/backups.md."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "PROMETHEUS_UID",
+          "relativeTimeRange": { "from": 3900, "to": 0 },
+          "model": {
+            "refId": "A",
+            "instant": true,
+            "expr": "max by (database, step, status) (max_over_time(job_funnel_backup_failed{job=\"job-funnel/sql-server-backup\"}[65m]))"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "A",
+            "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "job-funnel-backup-stale",
+      "title": "No SQL Server backup for over two hours",
+      "condition": "C",
+      "for": "0s",
+      "noDataState": "Alerting",
+      "execErrState": "Error",
+      "labels": { "service": "sql-server-backup" },
+      "annotations": {
+        "summary": "The last backup that was uploaded is more than two hours old",
+        "description": "Catches what reports no failure: the CronJob not running, the node down, or the reports not reaching Grafana Cloud. With no success reported in 3 hours, the query has no data, which alerts too. See deploy/backups.md."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "PROMETHEUS_UID",
+          "relativeTimeRange": { "from": 10800, "to": 0 },
+          "model": {
+            "refId": "A",
+            "instant": true,
+            "expr": "time() - max(max_over_time(job_funnel_backup_last_success_timestamp_seconds{job=\"job-funnel/sql-server-backup\"}[3h]))"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "A",
+            "conditions": [{ "evaluator": { "type": "gt", "params": [7800] } }]
+          }
+        }
+      ]
+    }
+  ]
+}

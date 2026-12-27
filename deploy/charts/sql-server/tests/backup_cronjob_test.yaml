@@ -155,3 +155,32 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: reports nothing without a telemetry endpoint
+    template: templates/backup-cronjob.yaml
+    asserts:
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: { name: TELEMETRY_ENDPOINT }
+          any: true
+
+  - it: reports each step's outcome to the telemetry endpoint, with the database
+    template: templates/backup-cronjob.yaml
+    set:
+      backup.telemetryEndpoint: alloy.job-funnel.svc.cluster.local:4318
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].env
+          content: { name: TELEMETRY_ENDPOINT, value: alloy.job-funnel.svc.cluster.local:4318 }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: { name: TELEMETRY_ENDPOINT, value: alloy.job-funnel.svc.cluster.local:4318 }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: { name: DATABASE, value: Funnel }
+
+  - it: ships the report script beside the backup and upload scripts
+    template: templates/backup-scripts.yaml
+    asserts:
+      - exists:
+          path: data["report.sh"]

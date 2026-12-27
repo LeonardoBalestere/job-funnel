@@ -66,6 +66,10 @@ spec:
                   value: {{ .Values.backup.database | quote }}
                 - name: BACKUP_DIRECTORY
                   value: {{ $directory }}
+                {{- with .Values.backup.telemetryEndpoint }}
+                - name: TELEMETRY_ENDPOINT
+                  value: {{ . | quote }}
+                {{- end }}
                 - name: SQLCMDPASSWORD
                   valueFrom:
                     secretKeyRef:
@@ -107,6 +111,12 @@ spec:
                       optional: true
                 - name: AWS_REGION
                   value: {{ $region | quote }}
+                - name: DATABASE
+                  value: {{ .Values.backup.database | quote }}
+                {{- with .Values.backup.telemetryEndpoint }}
+                - name: TELEMETRY_ENDPOINT
+                  value: {{ . | quote }}
+                {{- end }}
                 - name: HOME
                   value: /tmp
               resources:

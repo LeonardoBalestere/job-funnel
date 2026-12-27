@@ -226,6 +226,7 @@ jobs:
           deploy/restore/*.sh deploy/restore/tests/*.sh
           deploy/recovery/*.sh deploy/recovery/tests/*.sh
           deploy/charts/sql-server/files/*.sh deploy/charts/sql-server/files/tests/*.sh
+          deploy/alerts/*.sh deploy/alerts/tests/*.sh
 
       - name: Test the scripts
         run: |
@@ -234,6 +235,8 @@ jobs:
           deploy/recovery/tests/recovery_test.sh
           deploy/charts/sql-server/files/tests/backup_test.sh
           deploy/charts/sql-server/files/tests/upload_test.sh
+          deploy/charts/sql-server/files/tests/report_test.sh
+          deploy/alerts/tests/apply_test.sh
 
   # Builds and scans the Funnel image on every run. On main, once every other check has passed, it
   # pushes the image and deploys it (deploy/README.md). The workflow's concurrency group runs main

@@ -51,6 +51,8 @@ A **failed backup** shows as a job with `0/1` completions and a `Failed` conditi
 sudo k3s kubectl -n job-funnel logs job/<job name> --all-containers
 ```
 
+A failed run, and two hours without a successful one, also alert the owner by e-mail through Grafana Cloud: each run reports its outcome through Alloy ([`README.md`](./README.md#alerts), which says how to see, silence and test the alerts).
+
 To take a backup now:
 
 ```sh

@@ -32,6 +32,11 @@ alloy:
       targetPort: 4317
       protocol: TCP
       appProtocol: grpc
+    # The backup job's reports (deploy/charts/sql-server/files/report.sh), which have no gRPC.
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
 
   envFrom:
     - secretRef:
@@ -67,10 +72,14 @@ alloy:
 
   configMap:
     content: |
-      // Services send OTLP over gRPC to alloy:4317; nothing is scraped or tailed.
+      // Services send OTLP over gRPC to alloy:4317, and the backup job over HTTP to alloy:4318;
+      // nothing is scraped or tailed.
       otelcol.receiver.otlp "services" {
         grpc {
           endpoint = "0.0.0.0:4317"
+        }
+        http {
+          endpoint = "0.0.0.0:4318"
         }
 
         output {
