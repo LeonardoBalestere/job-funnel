@@ -118,3 +118,62 @@ resource "aws_ssm_parameter" "catalog_identity" {
   type  = "String"
   value = each.value
 }
+
+# The search agent's MCP connector (ADR 0004): the owner signs it in, from Claude's connector
+# dialog, with the authorization code flow and PKCE, and its access token carries only the
+# ingestion scope. Cognito has no dynamic client registration (ADR 0009), so the client is entered
+# by hand in the dialog; it is public, as Claude's custom connectors allow.
+resource "aws_cognito_resource_server" "job_funnel" {
+  identifier   = "job-funnel"
+  name         = "Job Funnel"
+  user_pool_id = aws_cognito_user_pool.owner.id
+
+  scope {
+    scope_name        = "ingest"
+    scope_description = "List the known postings' ids and submit new postings to Catalog"
+  }
+}
+
+locals {
+  ingestion_scope = "${aws_cognito_resource_server.job_funnel.identifier}/ingest"
+}
+
+resource "aws_cognito_user_pool_client" "search_agent" {
+  name         = "${var.name}-search-agent"
+  user_pool_id = aws_cognito_user_pool.owner.id
+
+  generate_secret                      = false
+  allowed_oauth_flows_user_pool_client = true
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["openid", local.ingestion_scope]
+  supported_identity_providers         = ["COGNITO"]
+  callback_urls                        = var.search_agent_callback_urls
+
+  explicit_auth_flows           = ["ALLOW_REFRESH_TOKEN_AUTH"]
+  prevent_user_existence_errors = "ENABLED"
+  enable_token_revocation       = true
+
+  # The connector refreshes its token by itself; a refresh token lasts a month, so the owner
+  # signs the connector in again at most monthly.
+  access_token_validity  = 60
+  id_token_validity      = 60
+  refresh_token_validity = 30
+
+  token_validity_units {
+    access_token  = "minutes"
+    id_token      = "minutes"
+    refresh_token = "days"
+  }
+}
+
+# Catalog's MCP server accepts only this client's tokens, with the ingestion scope.
+resource "aws_ssm_parameter" "catalog_ingestion" {
+  for_each = {
+    Ingestion__ClientId = aws_cognito_user_pool_client.search_agent.id
+    Ingestion__Scope    = local.ingestion_scope
+  }
+
+  name  = "/job-funnel/catalog-api/${each.key}"
+  type  = "String"
+  value = each.value
+}

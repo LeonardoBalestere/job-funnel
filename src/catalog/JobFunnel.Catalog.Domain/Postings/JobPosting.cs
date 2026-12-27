@@ -38,6 +38,12 @@ public sealed class JobPosting
     public TenantId TenantId { get; }
 
     /// <summary>
+    /// Other ids that resolve to this posting, left by a merge or by a change in how ids are
+    /// derived. A newly cataloged posting has none.
+    /// </summary>
+    public IReadOnlyList<string> Aliases { get; } = [];
+
+    /// <summary>
     /// The Normalized Link.
     /// </summary>
     public Uri Link { get; }

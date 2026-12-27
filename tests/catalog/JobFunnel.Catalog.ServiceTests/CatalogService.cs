@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using ModelContextProtocol.Client;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Testcontainers.MongoDb;
@@ -40,6 +41,15 @@ public sealed class CatalogService : IAsyncLifetime
 
     public const string PersonalSite = "https://site.example";
 
+    /// <summary>
+    /// The search agent's connector, the app client its tokens are issued to.
+    /// </summary>
+    public const string SearchAgentClientId = "search-agent-test-client";
+
+    public const string IngestionScope = "job-funnel/ingest";
+
+    public const string McpResource = "http://localhost/mcp";
+
     public WebApplicationFactory<Program> Factory => _factory ?? throw new InvalidOperationException("The service has not started.");
 
     public string MongoDbConnectionString => _mongoDb.GetConnectionString();
@@ -60,6 +70,8 @@ public sealed class CatalogService : IAsyncLifetime
                 .UseSetting("Authentication:ClientId", IdentityProvider.ClientId)
                 .UseSetting("Tenancy:OwnerSubject", IdentityProvider.OwnerSubject.ToString())
                 .UseSetting("Cors:AllowedOrigin", PersonalSite)
+                .UseSetting("Ingestion:ClientId", SearchAgentClientId)
+                .UseSetting("Ingestion:ResourceUrl", McpResource)
                 .UseSetting("RabbitMq:Host", broker.Host)
                 .UseSetting("RabbitMq:Port", broker.Port.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 .UseSetting("RabbitMq:UserName", RabbitMqBuilder.DefaultUsername)
@@ -70,7 +82,8 @@ public sealed class CatalogService : IAsyncLifetime
                     // The worker's publisher, in the same host, so a test sees a registration end
                     // on the broker.
                     services.AddCatalogOutboxPublisher(services.BuildServiceProvider().GetRequiredService<IConfiguration>());
-                    services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+                    // The owner's scheme and the search agent's both trust the stand-in.
+                    services.PostConfigureAll<JwtBearerOptions>(options =>
                     {
                         var configuration = new OpenIdConnectConfiguration { Issuer = IdentityProvider.Issuer };
                         configuration.SigningKeys.Add(IdentityProvider.SigningKey);
@@ -121,6 +134,31 @@ public sealed class CatalogService : IAsyncLifetime
 #pragma warning restore CA2000
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IdentityProvider.AccessToken(subject: tenant));
         return client;
+    }
+
+    /// <summary>
+    /// The search agent's MCP client, signed in for the owner whose tenant is
+    /// <paramref name="tenant"/>; <paramref name="configure"/> changes the host's settings.
+    /// </summary>
+    public async Task<McpClient> SearchAgentAsync(Guid tenant, Action<IWebHostBuilder>? configure = null)
+    {
+#pragma warning disable CA2000 // The transport owns the client, and the MCP client the transport.
+        var http = Factory
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting("Tenancy:OwnerSubject", tenant.ToString());
+                configure?.Invoke(builder);
+            })
+            .CreateClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            IdentityProvider.AccessToken(subject: tenant, clientId: SearchAgentClientId, scope: IngestionScope));
+        var transport = new HttpClientTransport(
+            new HttpClientTransportOptions { Endpoint = new Uri(McpResource), TransportMode = HttpTransportMode.StreamableHttp },
+            http,
+            ownsHttpClient: true);
+#pragma warning restore CA2000
+        return await McpClient.CreateAsync(transport, cancellationToken: Cancellation);
     }
 
     /// <summary>

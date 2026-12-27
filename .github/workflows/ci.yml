@@ -502,3 +502,18 @@ jobs:
           done
           echo "::error::https://$API_HOSTNAME/v1/postings does not reach Catalog"
           exit 1
+
+      # The search agent's MCP server asks for a token and names where to get one (RFC 9728).
+      - name: Check the MCP server's challenge over HTTPS
+        if: env.DEPLOY == 'true' && matrix.release == 'catalog-api'
+        run: |
+          metadata="https://$API_HOSTNAME/.well-known/oauth-protected-resource/mcp"
+          challenge=$(curl -sS --max-time 10 -o /dev/null -D - -X POST "https://$API_HOSTNAME/mcp" \
+            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{}' \
+            | tr -d '\r' | grep -i '^www-authenticate:' || true)
+          if [[ "$challenge" != *"resource_metadata=\"$metadata\""* ]]; then
+            echo "::error::https://$API_HOSTNAME/mcp does not challenge with its metadata: $challenge"
+            exit 1
+          fi
+          curl -sS --fail --max-time 10 "$metadata" | jq -e --arg resource "https://$API_HOSTNAME/mcp" \
+            '.resource == $resource and (.authorization_servers | length) == 1 and .scopes_supported == ["job-funnel/ingest"]'

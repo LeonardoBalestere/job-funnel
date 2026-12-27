@@ -1,6 +1,7 @@
 using System.Globalization;
 using JobFunnel.Catalog.Application.Postings;
 using JobFunnel.Catalog.Domain.Postings;
+using JobFunnel.Catalog.Domain.Tenancy;
 using JobFunnel.Catalog.Infrastructure.Messaging;
 using MongoDB.Driver;
 
@@ -34,10 +35,25 @@ internal sealed class JobPostingRepository(CatalogDatabase database) : IJobPosti
         }
     }
 
+    public Task<bool> IsKnownAsync(TenantId tenant, string postingId, CancellationToken cancellationToken) =>
+        database.Postings
+            .Find(p => p.TenantId == tenant.Value && (p.PostingId == postingId || p.Aliases.Contains(postingId)))
+            .AnyAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<string>> ListKnownIdsAsync(TenantId tenant, CancellationToken cancellationToken)
+    {
+        var known = await database.Postings
+            .Find(p => p.TenantId == tenant.Value)
+            .Project(p => new { p.PostingId, p.Aliases })
+            .ToListAsync(cancellationToken);
+        return [.. known.SelectMany(p => (p.Aliases ?? []).Prepend(p.PostingId))];
+    }
+
     private static JobPostingDocument ToDocument(JobPosting posting) => new()
     {
         TenantId = posting.TenantId.Value,
         PostingId = posting.Id,
+        Aliases = [.. posting.Aliases],
         Version = posting.Version,
         Link = posting.Link.AbsoluteUri,
         Title = posting.Details.Title,

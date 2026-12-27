@@ -31,7 +31,8 @@ public static class IdentityProvider
         string clientId = ClientId,
         string tokenUse = "access",
         DateTime? expires = null,
-        SecurityKey? signingKey = null)
+        SecurityKey? signingKey = null,
+        string scope = "openid email")
     {
         var now = DateTime.UtcNow;
         var expiry = expires ?? now.AddMinutes(30);
@@ -44,7 +45,7 @@ public static class IdentityProvider
                 new Claim("sub", (subject ?? OwnerSubject).ToString()),
                 new Claim("client_id", clientId),
                 new Claim("token_use", tokenUse),
-                new Claim("scope", "openid email"),
+                new Claim("scope", scope),
             ]),
             NotBefore = expiry < now ? expiry.AddMinutes(-60) : now.AddMinutes(-1),
             IssuedAt = expiry < now ? expiry.AddMinutes(-60) : now.AddMinutes(-1),

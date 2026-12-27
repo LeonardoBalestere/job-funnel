@@ -20,6 +20,12 @@ public sealed class RegisterJobPostingHandler(IJobPostingRepository postings, IT
     {
         ArgumentNullException.ThrowIfNull(command);
         var posting = JobPosting.Catalog(tenant.TenantId, command.Link, command.Details, time.GetUtcNow());
+        // An id that is another posting's alias is that posting: submitting it changes nothing.
+        if (await postings.IsKnownAsync(tenant.TenantId, posting.Id, cancellationToken))
+        {
+            return new JobPostingRegistration(posting.Id, AlreadyRegistered: true);
+        }
+
         var added = await postings.TryAddAsync(posting, cancellationToken);
         return new JobPostingRegistration(posting.Id, AlreadyRegistered: !added);
     }

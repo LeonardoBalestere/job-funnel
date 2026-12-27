@@ -43,3 +43,12 @@ output "sign_in" {
     sign_out_url = one(aws_cognito_user_pool_client.web.logout_urls)
   }
 }
+
+output "search_agent_connector" {
+  description = "What to enter in Claude's custom connector dialog for the search agent (deploy/README.md)."
+  value = {
+    client_id = aws_cognito_user_pool_client.search_agent.id
+    scope     = local.ingestion_scope
+  }
+}
+

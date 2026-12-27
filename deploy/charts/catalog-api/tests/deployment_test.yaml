@@ -80,3 +80,11 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
           value: true
+
+  - it: names the MCP server's public address, which its protected resource metadata gives
+    set:
+      ingress.host: api.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: Ingestion__ResourceUrl, value: https://api.example.com/mcp }

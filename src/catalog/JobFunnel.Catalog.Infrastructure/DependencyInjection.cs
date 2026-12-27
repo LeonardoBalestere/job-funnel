@@ -1,3 +1,4 @@
+using JobFunnel.Catalog.Application.Ingestion;
 using JobFunnel.Catalog.Application.Postings;
 using JobFunnel.Catalog.Infrastructure.Messaging;
 using JobFunnel.Catalog.Infrastructure.Persistence;
@@ -26,6 +27,7 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException($"The ConnectionStrings:{ConnectionStringName} setting is required.")));
         services.AddSingleton<CatalogDatabase>();
         services.AddScoped<IJobPostingRepository, JobPostingRepository>();
+        services.AddScoped<IIngestionQuota, IngestionQuota>();
         services.AddSingleton(TimeProvider.System);
         return services;
     }

@@ -16,6 +16,11 @@ internal sealed class JobPostingDocument
 
     public string PostingId { get; set; } = "";
 
+    /// <summary>
+    /// The posting's other ids; absent from postings stored before aliases existed.
+    /// </summary>
+    public List<string> Aliases { get; set; } = [];
+
     public int Version { get; set; }
 
     public string Link { get; set; } = "";
@@ -87,4 +92,24 @@ internal sealed class OutboxDocument
     /// When the broker confirmed the event; null until then.
     /// </summary>
     public DateTime? PublishedAt { get; set; }
+}
+
+/// <summary>
+/// How many postings a tenant submitted through the search agent's tools on one UTC day, in the
+/// <c>ingestion_quota</c> collection.
+/// </summary>
+internal sealed class IngestionQuotaDocument
+{
+    /// <summary>
+    /// The tenant and the day, as <c>&lt;tenant&gt;/yyyy-MM-dd</c>.
+    /// </summary>
+    [BsonId]
+    public string Id { get; set; } = "";
+
+    public int Submitted { get; set; }
+
+    /// <summary>
+    /// When the document may go: a day after its day ends.
+    /// </summary>
+    public DateTime ExpiresAt { get; set; }
 }

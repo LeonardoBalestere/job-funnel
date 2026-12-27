@@ -156,3 +156,14 @@ variable "owner_email" {
   description = "The owner's e-mail address: the user pool's one user, who receives a temporary password at creation."
   type        = string
 }
+
+variable "search_agent_callback_urls" {
+  description = "Where the user pool returns the search agent's connector after the owner signs it in: Claude's callback for custom connectors."
+  type        = list(string)
+  default     = ["https://claude.ai/api/mcp/auth_callback"]
+
+  validation {
+    condition     = alltrue([for url in var.search_agent_callback_urls : startswith(url, "https://")])
+    error_message = "Every callback is an https URL."
+  }
+}

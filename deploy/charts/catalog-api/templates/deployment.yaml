@@ -50,6 +50,12 @@ spec:
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}
+            {{- if and .Values.ingress.enabled .Values.ingress.host }}
+            # The MCP server's address as the search agent's connector calls it, which its
+            # protected resource metadata names (RFC 9728).
+            - name: Ingestion__ResourceUrl
+              value: {{ printf "https://%s/mcp" .Values.ingress.host | quote }}
+            {{- end }}
             {{- with .Values.database.host }}
             {{- $credentials := required "database.credentialsSecret is required with database.host" $.Values.database.credentialsSecret }}
             - name: CATALOG_USERNAME
