@@ -106,9 +106,35 @@ tests:
           value: |
             [rabbitmq_prometheus,rabbitmq_shovel].
 
-  - it: mounts its plugins over the image's
+  - it: reads its plugins from the ConfigMap's directory, which a rollback cannot break
     template: templates/statefulset.yaml
     asserts:
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
+          content: { name: config, mountPath: /etc/rabbitmq/job-funnel, readOnly: true }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: RABBITMQ_ENABLED_PLUGINS_FILE, value: /etc/rabbitmq/job-funnel/enabled_plugins }
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
           content: { name: config, mountPath: /etc/rabbitmq/enabled_plugins, subPath: enabled_plugins }
+
+  - it: changes the volume's group only on its first start, so the Erlang cookie stays the owner's
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.fsGroupChangePolicy
+          value: OnRootMismatch
+
+  - it: puts back a cookie its group can read before the broker starts
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: cookie
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: chmod 0400 /var/lib/rabbitmq/.erlang.cookie
+      - contains:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          content: { name: data, mountPath: /var/lib/rabbitmq }

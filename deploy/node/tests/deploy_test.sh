@@ -40,6 +40,8 @@ case "\$*" in
   "get secret mongodb-credentials --namespace job-funnel") [ -z "\${MONGODB_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
   "get secret"*) echo '{"A":"Yg=="}' ;;
   apply*) cat >/dev/null ;;
+  "get pod rabbitmq-0"*) [ -n "\${RABBITMQ_READY:-}" ] && echo true ;;
+  "rollout status statefulset/rabbitmq"*) [ -z "\${RABBITMQ_FAILS:-}" ] || exit 1 ;;
 esac
 STUB
 
@@ -48,7 +50,10 @@ STUB
 echo "helm \$*" >>"$root/calls"
 case "\$1" in
   version) echo v3.22.1 ;;
-  upgrade) [ -z "\${HELM_FAILS:-}" ] || exit 1 ;;
+  upgrade)
+    [ -z "\${HELM_FAILS:-}" ] || exit 1
+    ;;
+  history) printf 'REVISION\tSTATUS\n%b' "\${RABBITMQ_HISTORY:-1\tdeployed\n2\tfailed\n}" ;;
 esac
 STUB
 
@@ -131,8 +136,13 @@ check "its user is job-funnel" grep -qxF "RABBITMQ_DEFAULT_USER=job-funnel" "$ro
 check "its password is long and random" grep -qE "^RABBITMQ_DEFAULT_PASS=[0-9a-f]{48}$" "$root/secret"
 check "the password is never passed on a command line" \
   bash -c "! grep -qF \"\$(sed -n 's/^RABBITMQ_DEFAULT_PASS=//p' '$root/secret')\" '$root/calls'"
-check "RabbitMQ is deployed with this environment's values and waited for" \
-  bash -c "grep '^helm upgrade --install rabbitmq ' '$root/calls' | grep -F 'environments/single-node/rabbitmq.yaml' | grep -F -- '--atomic' | grep -qF -- '--wait'"
+check "RabbitMQ is deployed with this environment's values" \
+  bash -c "grep '^helm upgrade --install rabbitmq ' '$root/calls' | grep -qF 'environments/single-node/rabbitmq.yaml'"
+check "but not with Helm's waits, which would wait on a broken pod" \
+  bash -c "! grep '^helm upgrade --install rabbitmq ' '$root/calls' | grep -qE -- '--atomic|--wait'"
+check "a pod that is not ready is replaced, so it starts from the new template" \
+  calls_contain "$root" "kubectl delete pod rabbitmq-0 --namespace job-funnel --ignore-not-found --wait=false"
+check "and the rollout is waited for" calls_contain "$root" "kubectl rollout status statefulset/rabbitmq --namespace job-funnel --timeout 6m"
 check "a changed secret restarts RabbitMQ" \
   bash -c "grep '^helm upgrade --install rabbitmq ' '$root/calls' | grep -qE -- '--set-string credentials.checksum=[0-9a-f]{64}'"
 rm -rf "$root"
@@ -141,6 +151,12 @@ root=$(mktemp -d)
 make_stubs "$root"
 run_deploy "$root"
 check "existing RabbitMQ credentials are kept" bash -c "! grep -q 'create secret generic rabbitmq-credentials' '$root/calls'"
+rm -rf "$root"
+
+root=$(mktemp -d)
+make_stubs "$root"
+RABBITMQ_READY=1 run_deploy "$root"
+check "a ready RabbitMQ pod is left for the StatefulSet to replace" bash -c "! grep -q '^kubectl delete pod rabbitmq-0' '$root/calls'"
 rm -rf "$root"
 
 # --- MongoDB -------------------------------------------------------------------------------------
@@ -258,6 +274,26 @@ HELM_FAILS=1 run_deploy "$root"
 status=$?
 check "a failed rollout fails the deployment" test "$status" -ne 0
 check "and prints the namespace's recent events" calls_contain "$root" "kubectl get events --namespace job-funnel"
+rm -rf "$root"
+
+root=$(mktemp -d)
+make_stubs "$root"
+RABBITMQ_FAILS=1 run_deploy "$root"
+status=$?
+check "a failed RabbitMQ upgrade fails the deployment" test "$status" -ne 0
+check "and prints its pod's logs" calls_contain "$root" "kubectl logs rabbitmq-0 --namespace job-funnel --container rabbitmq --tail 40"
+check "and is rolled back" calls_contain "$root" "helm rollback rabbitmq --namespace job-funnel --history-max 5"
+check "and its pod is replaced again, so it starts from the previous template" \
+  bash -c "[ \$(grep -c '^kubectl delete pod rabbitmq-0' '$root/calls') -eq 2 ]"
+check "and nothing after RabbitMQ is deployed" bash -c "! grep -qE '^helm upgrade --install (mongodb|funnel-api) ' '$root/calls'"
+rm -rf "$root"
+
+root=$(mktemp -d)
+make_stubs "$root"
+RABBITMQ_FAILS=1 RABBITMQ_HISTORY='1\tfailed\n' run_deploy "$root"
+status=$?
+check "a failed first RabbitMQ release fails the deployment" test "$status" -ne 0
+check "and has nothing to roll back to" bash -c "! grep -q '^helm rollback' '$root/calls'"
 rm -rf "$root"
 
 if [[ "$failures" -gt 0 ]]; then
