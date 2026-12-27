@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using JobFunnel.Catalog.Api.Duplicates;
 using JobFunnel.Catalog.Api.Ingestion;
 using JobFunnel.Catalog.Api.Postings;
+using JobFunnel.Catalog.Api.Taxonomy;
 using JobFunnel.Catalog.Api.Tenancy;
 using JobFunnel.Catalog.Application.Duplicates;
 using JobFunnel.Catalog.Application.Ingestion;
@@ -48,6 +49,7 @@ builder.Services.AddScoped<DecideDuplicateCandidateHandler>();
 builder.Services.AddSingleton(builder.Configuration.GetSection(IngestionOptions.Section).Get<IngestionOptions>() ?? new IngestionOptions());
 builder.Services.AddScoped<SubmitPostingsHandler>();
 builder.Services.AddScoped<SuggestMappingsHandler>();
+builder.Services.AddScoped<CurationHandler>();
 builder.Services.AddMcpServer(options => options.ServerInfo = new() { Name = "job-funnel-catalog", Version = "1" })
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<IngestionTools>(IngestionJson.Options);
@@ -86,7 +88,7 @@ app.UseWhen(
 
 app.MapCatalogHealthChecks();
 app.MapOpenApi();
-app.MapGroup("/v1").MapPostingEndpoints().MapDuplicateCandidateEndpoints();
+app.MapGroup("/v1").MapPostingEndpoints().MapDuplicateCandidateEndpoints().MapTaxonomyEndpoints();
 app.MapMcp(IngestionJson.Path).RequireAuthorization(IngestionSignIn.Policy);
 
 await app.RunAsync();

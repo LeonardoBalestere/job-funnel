@@ -31,6 +31,7 @@ public static class DependencyInjection
         services.AddScoped<IJobPostingRepository, JobPostingRepository>();
         services.AddScoped<IDuplicateCandidateRepository, DuplicateCandidateRepository>();
         services.AddScoped<ITaxonomyRepository, TaxonomyRepository>();
+        services.AddScoped<ICurationRepository, CurationRepository>();
         services.AddScoped<IIngestionQuota, IngestionQuota>();
         services.AddSingleton(TimeProvider.System);
         return services;

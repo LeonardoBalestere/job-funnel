@@ -5,7 +5,7 @@ using Serilog;
 using Serilog.Formatting.Compact;
 
 // Catalog's worker: publishes the outbox to the broker. It serves only its health checks, for the
-// probes. Recataloging joins it with the taxonomy (phase 3).
+// probes. Recataloging runs in the API, in the transaction of the curation decision that causes it.
 const string ServiceName = "catalog-worker";
 
 var builder = WebApplication.CreateBuilder(args);

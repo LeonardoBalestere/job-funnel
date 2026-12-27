@@ -117,7 +117,7 @@ Company and title match when they are equal ignoring case, accents, punctuation 
 
 A spelling matches a Term's spelling, and a channel a Channel's name or alias, when the two are equal ignoring case and repeated spaces. Punctuation and accents count, so `C#`, `C++` and `C` are three spellings. Within a tenant a spelling belongs to one Term.
 
-Until the owner decides it, a pending spelling stays on the posting under its own name: `PostingCataloged` and `PostingRecataloged` carry it in `terms` as received, and a pending channel in `channel` as received, so the funnel can be searched by them. Only the Terms the Taxonomy knows are in the events' `classifiedTerms`, with their ids and requirement levels, and only a known Channel has a `channelId`. A pending raw value is listed from the postings that carry it; its Mapping Suggestion is stored once the search agent proposes a mapping or the owner decides it, and the search agent's first proposal is the one kept.
+Until the owner decides it, a pending spelling stays on the posting under its own name: `PostingCataloged` and `PostingRecataloged` carry it in `terms` as received, and a pending channel in `channel` as received, so the funnel can be searched by them. Only the Terms the Taxonomy knows are in the events' `classifiedTerms`, with their ids and requirement levels, and only a known Channel has a `channelId`. A decision recatalogs the postings it affects in the same transaction as the decision itself, so a restart never leaves part of them behind. A pending raw value is listed from the postings that carry it; its Mapping Suggestion is stored once the search agent proposes a mapping or the owner decides it, and the search agent's first proposal is the one kept.
 
 ## Funnel
 

@@ -27,6 +27,12 @@ public sealed record PostingClassification(IReadOnlyList<ClassifiedTerm> Terms, 
     /// </summary>
     public IReadOnlyList<string> TermNames => [.. Terms.Select(term => term.Name).Distinct(StringComparer.Ordinal)];
 
+    /// <summary>
+    /// Whether the two resolve every term and the Channel alike.
+    /// </summary>
+    public bool IsSameAs(PostingClassification other) =>
+        other is not null && ChannelId == other.ChannelId && ChannelName == other.ChannelName && Terms.SequenceEqual(other.Terms);
+
     public static PostingClassification Of(JobPostingDetails details, TaxonomyMatches matches)
     {
         ArgumentNullException.ThrowIfNull(details);

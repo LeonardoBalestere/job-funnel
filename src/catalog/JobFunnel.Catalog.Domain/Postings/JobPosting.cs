@@ -70,7 +70,7 @@ public sealed class JobPosting
     /// <summary>
     /// The posting's terms and Channel as the Taxonomy resolved them.
     /// </summary>
-    public PostingClassification Classification { get; }
+    public PostingClassification Classification { get; private set; }
 
     /// <summary>
     /// Incremented on every change; carried by events, so a consumer keeps only the newest.
@@ -118,6 +118,24 @@ public sealed class JobPosting
             }
         }
 
+        Version++;
+        return new PostingRecataloged(Guid.CreateVersion7(at), TenantId, Id, Version, at, Link, Details, Classification, [.. _aliases]);
+    }
+
+    /// <summary>
+    /// Re-derives the posting's terms and Channel after the Taxonomy changed (Recataloging): with
+    /// what the Taxonomy now knows (<paramref name="matches"/>), the next version is announced with
+    /// <c>PostingRecataloged</c>; null, with nothing changed, when the posting resolves as before.
+    /// </summary>
+    public PostingRecataloged? Recatalog(TaxonomyMatches matches, DateTimeOffset at)
+    {
+        var classification = PostingClassification.Of(Details, matches);
+        if (classification.IsSameAs(Classification))
+        {
+            return null;
+        }
+
+        Classification = classification;
         Version++;
         return new PostingRecataloged(Guid.CreateVersion7(at), TenantId, Id, Version, at, Link, Details, Classification, [.. _aliases]);
     }

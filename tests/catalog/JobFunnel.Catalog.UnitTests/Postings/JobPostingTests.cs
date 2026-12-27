@@ -132,4 +132,22 @@ public class JobPostingTests
 
         Should.Throw<DomainRuleException>(() => JobPosting.Catalog(Tenant, new Uri("https://jobs.example/a"), details, TaxonomyMatches.None, Found));
     }
+
+    [Fact]
+    public void Recataloging_announces_the_next_version_only_when_the_posting_resolves_differently()
+    {
+        var details = Details() with { Terms = [new PostingTerm("dotnet core", RequirementLevel.Required)] };
+        var posting = JobPosting.Catalog(Tenant, new Uri("https://jobs.example/a"), details, TaxonomyMatches.None, Found);
+
+        posting.Recatalog(TaxonomyMatches.None, Found.AddDays(1)).ShouldBeNull();
+        posting.Version.ShouldBe(1);
+
+        var known = new TaxonomyMatches(new Dictionary<string, TaxonomyEntry> { ["dotnet core"] = new("term-1", ".NET Core") }, new Dictionary<string, TaxonomyEntry>());
+        var recataloged = posting.Recatalog(known, Found.AddDays(1)).ShouldNotBeNull();
+
+        posting.Version.ShouldBe(2);
+        recataloged.PostingVersion.ShouldBe(2);
+        recataloged.Classification.TermNames.ShouldBe([".NET Core"]);
+        posting.Recatalog(known, Found.AddDays(2)).ShouldBeNull();
+    }
 }

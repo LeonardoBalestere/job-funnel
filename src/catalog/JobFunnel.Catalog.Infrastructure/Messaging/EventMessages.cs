@@ -25,12 +25,16 @@ public static class EventMessages
 
     public const string PostingRecatalogedType = "PostingRecataloged";
 
+    public const string TaxonomyChangedType = "TaxonomyChanged";
+
     /// <summary>
     /// Routing keys are <c>&lt;producer&gt;.&lt;event&gt;</c>.
     /// </summary>
     public const string PostingCatalogedRoutingKey = "catalog.posting-cataloged";
 
     public const string PostingRecatalogedRoutingKey = "catalog.posting-recataloged";
+
+    public const string TaxonomyChangedRoutingKey = "catalog.taxonomy-changed";
 
     public static JsonSerializerOptions JsonOptions { get; } = new(JsonSerializerDefaults.Web)
     {
@@ -41,6 +45,7 @@ public static class EventMessages
     {
         PostingCatalogedType => PostingCatalogedRoutingKey,
         PostingRecatalogedType => PostingRecatalogedRoutingKey,
+        TaxonomyChangedType => TaxonomyChangedRoutingKey,
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Catalog publishes no such event."),
     };
 
@@ -50,12 +55,18 @@ public static class EventMessages
     internal static OutboxDocument ToOutboxDocument(PostingRecataloged recataloged) =>
         ToOutboxDocument(PostingRecatalogedType, recataloged.TenantId.Value, recataloged.OccurredAt, PostingCatalogedMessage.From(recataloged));
 
-    private static OutboxDocument ToOutboxDocument(string type, Guid tenantId, DateTimeOffset occurredAt, PostingCatalogedMessage message)
+    internal static OutboxDocument ToOutboxDocument(Domain.Taxonomy.TaxonomyChanged changed) =>
+        ToOutboxDocument(TaxonomyChangedType, changed.Id, changed.TenantId.Value, changed.OccurredAt, TaxonomyChangedMessage.From(changed));
+
+    private static OutboxDocument ToOutboxDocument(string type, Guid tenantId, DateTimeOffset occurredAt, PostingCatalogedMessage message) =>
+        ToOutboxDocument(type, message.Id, tenantId, occurredAt, message);
+
+    private static OutboxDocument ToOutboxDocument<T>(string type, Guid id, Guid tenantId, DateTimeOffset occurredAt, T message)
     {
         var activity = Activity.Current;
         return new OutboxDocument
         {
-            Id = message.Id,
+            Id = id,
             TenantId = tenantId,
             Type = type,
             Payload = JsonSerializer.Serialize(message, JsonOptions),
@@ -64,6 +75,25 @@ public static class EventMessages
             TraceState = activity?.TraceStateString,
         };
     }
+}
+
+/// <summary>
+/// The body of <c>TaxonomyChanged</c>: the Term as it now stands, and, for a Term merged into
+/// another, the Term it became part of.
+/// </summary>
+public sealed record TaxonomyChangedMessage(
+    Guid Id,
+    Guid TenantId,
+    DateTimeOffset OccurredAt,
+    string TermId,
+    int TermVersion,
+    string Name,
+    string Category,
+    Domain.Taxonomy.Coverage Coverage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MergedIntoTermId)
+{
+    internal static TaxonomyChangedMessage From(Domain.Taxonomy.TaxonomyChanged changed) => new(
+        changed.Id, changed.TenantId.Value, changed.OccurredAt, changed.TermId, changed.TermVersion, changed.Name, changed.Category, changed.Coverage, changed.MergedIntoTermId);
 }
 
 /// <summary>

@@ -11,7 +11,7 @@ namespace JobFunnel.Catalog.Infrastructure.Persistence;
 /// The index creation rewrites them once; reading both keeps a posting readable meanwhile, such as
 /// one a pod of the previous version writes during a rollout.
 /// </summary>
-internal sealed class PostingTermDocumentSerializer : SerializerBase<PostingTermDocument>
+internal sealed class PostingTermDocumentSerializer : SerializerBase<PostingTermDocument>, IBsonDocumentSerializer
 {
     private static readonly Lazy<IBsonSerializer<PostingTermDocument>> Stored = new(() =>
     {
@@ -34,6 +34,10 @@ internal sealed class PostingTermDocumentSerializer : SerializerBase<PostingTerm
 
     public override void Serialize(BsonSerializationContext context, BsonSerializationArgs args, PostingTermDocument value) =>
         Stored.Value.Serialize(context, args, value);
+
+    // Lets queries name the term's fields, as they would without this serializer.
+    public bool TryGetMemberSerializationInfo(string memberName, out BsonSerializationInfo serializationInfo) =>
+        ((IBsonDocumentSerializer)Stored.Value).TryGetMemberSerializationInfo(memberName, out serializationInfo);
 
     internal static PostingTermDocument Legacy(string spelling) => new()
     {

@@ -166,7 +166,13 @@ public sealed class CatalogService : IAsyncLifetime
     /// that the broker delivers. Each test registers its own links, so the events it waits for are
     /// its own.
     /// </summary>
-    public async Task<(IReadOnlyBasicProperties Properties, string RoutingKey, JsonObject Body)> NextEventAsync(Guid tenant, string postingId, TimeSpan? within = null)
+    public Task<(IReadOnlyBasicProperties Properties, string RoutingKey, JsonObject Body)> NextEventAsync(Guid tenant, string postingId, TimeSpan? within = null) =>
+        NextEventWhereAsync(body => (string?)body["postingId"] == postingId && (string?)body["tenantId"] == tenant.ToString(), within);
+
+    /// <summary>
+    /// The next event the broker delivers whose body satisfies <paramref name="match"/>.
+    /// </summary>
+    public async Task<(IReadOnlyBasicProperties Properties, string RoutingKey, JsonObject Body)> NextEventWhereAsync(Func<JsonObject, bool> match, TimeSpan? within = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
         timeout.CancelAfter(within is { } limit && limit > TimeSpan.Zero ? limit : within is null ? TimeSpan.FromSeconds(15) : TimeSpan.Zero);
@@ -174,7 +180,7 @@ public sealed class CatalogService : IAsyncLifetime
         {
             lock (_received)
             {
-                var index = _received.FindIndex(e => (string?)e.Body["postingId"] == postingId && (string?)e.Body["tenantId"] == tenant.ToString());
+                var index = _received.FindIndex(e => match(e.Body));
                 if (index >= 0)
                 {
                     var found = _received[index];
