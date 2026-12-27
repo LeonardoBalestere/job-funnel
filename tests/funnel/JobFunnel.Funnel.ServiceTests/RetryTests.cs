@@ -155,6 +155,46 @@ public sealed class RetryTests(MessagingTests.Broker broker)
         await consumer.StopAsync(Cancellation);
     }
 
+    [Theory]
+    [InlineData("long")]
+    [InlineData("text")]
+    public async Task The_attempts_a_message_carries_count_whichever_type_its_header_arrives_as(string type)
+    {
+        var queue = NewQueue();
+        using var consumer = await StartAsync(queue, (_, _) => throw new InvalidOperationException("Failing on purpose"));
+        object attempts = type == "long" ? (long)Delays.Length : System.Text.Encoding.UTF8.GetBytes($"{Delays.Length}");
+
+        await broker.PublishAsync(queue, "{}", new Dictionary<string, object?> { [RetryingConsumer.AttemptsHeader] = attempts });
+
+        // It has used up its retries already, so its first failure here dead-letters it.
+        await WaitUntilAsync(async () => await broker.MessageCountAsync(RetryingConsumer.DeadLetterQueueOf(queue)) == 1);
+        consumer.Deliveries.Select(d => d.PreviousAttempts).ShouldBe([Delays.Length]);
+        await consumer.StopAsync(Cancellation);
+    }
+
+    [Fact]
+    public async Task A_consumer_whose_broker_is_down_keeps_trying_and_stops_when_asked()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var closedPort = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        using var consumer = new FailingConsumer(NewQueue(), (_, _) => Task.CompletedTask, Options.Create(new RabbitMqOptions
+        {
+            Host = "localhost",
+            Port = closedPort,
+            UserName = RabbitMqBuilder.DefaultUsername,
+            Password = RabbitMqBuilder.DefaultPassword,
+        }));
+
+        await consumer.StartAsync(Cancellation);
+        await Task.Delay(TimeSpan.FromMilliseconds(1500), Cancellation);
+        var stopping = consumer.StopAsync(Cancellation);
+
+        (await Task.WhenAny(stopping, Task.Delay(TimeSpan.FromSeconds(10), Cancellation))).ShouldBe(stopping, "it stops while waiting to reconnect");
+        consumer.Deliveries.ShouldBeEmpty();
+    }
+
     private static long? DeadLetters(string deadLetterQueue)
     {
         long? reported = null;
