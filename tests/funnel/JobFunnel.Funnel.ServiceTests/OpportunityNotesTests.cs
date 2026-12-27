@@ -15,7 +15,7 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task A_new_opportunity_has_no_notes()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         var notes = await FunnelApi.ReadNotesAsync(client, opportunity);
 
@@ -26,7 +26,7 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task The_owner_replaces_an_opportunitys_notes_and_reads_the_latest_back()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         using var first = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana. Salary agreed at EUR 80k.");
 
         using var second = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Second round on Friday with the CTO.");
@@ -40,7 +40,7 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task Editing_notes_leaves_the_opportunity_where_it_stands_in_the_funnel()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         using var response = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana.");
 
@@ -83,7 +83,7 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task Notes_are_required_to_replace_them(string body)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
 
         using var response = await client.PutAsync(FunnelApi.NotesOf(opportunity), content, Cancellation);
@@ -96,7 +96,7 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task Notes_longer_than_20000_characters_are_rejected_and_the_old_ones_kept()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         using var kept = await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana.");
         kept.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
@@ -110,7 +110,7 @@ public class OpportunityNotesTests(FunnelService service)
     public async Task Replacing_the_notes_from_several_places_at_once_fails_none_and_keeps_one_of_them()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         // Warmed up, so the requests race to the database instead of queueing behind start-up.
         using (await FunnelApi.ReplaceNotesAsync(client, opportunity, "Recruiter: Ana."))
         {

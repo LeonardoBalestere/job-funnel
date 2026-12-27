@@ -107,12 +107,11 @@ public class SignInTests(FunnelService service)
     public async Task The_owner_is_not_held_to_the_demonstrations_read_only_rule()
     {
         using var client = ClientWith(IdentityProvider.AccessToken());
-        var posting = Postings.Manual();
 
-        using var response = await client.PostAsJsonAsync(FunnelApi.OpportunitiesUri, posting, Cancellation);
+        // A write the demonstration refuses with 403 reaches the handler for the owner, which
+        // answers that the owner has no such opportunity.
+        using var response = await FunnelApi.ReplaceNotesAsync(client, Guid.NewGuid().ToString(), "Notes");
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Created);
-        var registered = await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
-        (await PostingIdsAsync(client)).ShouldContain((string?)registered!["postingId"]);
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 }

@@ -25,7 +25,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
     {
         var tenant = Opportunities.NewTenant();
         using var client = FunnelService.SignedInAs(tenant, broker.Publishing(service));
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await using var consumer = await broker.ConsumeAsync();
         var trace = ActivityTraceId.CreateRandom();
 
@@ -63,7 +63,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
     {
         var tenant = Opportunities.NewTenant();
         using var client = FunnelService.SignedInAs(tenant, broker.Publishing(service));
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await using (await broker.ConsumeAsync())
         {
             // Declares the durable queue before the broker goes away.
@@ -92,7 +92,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
     {
         var tenant = Opportunities.NewTenant();
         using var client = FunnelService.SignedInAs(tenant, broker.Publishing(service));
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         using var stale = await FunnelApi.ChangeStatusAsync(client, opportunity, "Applied", version: 7);
         stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);

@@ -10,7 +10,7 @@ namespace JobFunnel.Catalog.Domain.Postings;
 /// </summary>
 /// <remarks>
 /// Moved unchanged from Funnel, where phase 1 registered postings, so the postings registered in
-/// either phase get the same ids. Funnel's copy goes with its provisional registration endpoint.
+/// either phase get the same ids. Catalog is now the only place that derives them.
 /// </remarks>
 public sealed class NormalizedLink
 {

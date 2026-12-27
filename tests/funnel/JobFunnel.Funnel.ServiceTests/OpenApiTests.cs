@@ -19,32 +19,16 @@ public class OpenApiTests(FunnelService service)
     }
 
     [Fact]
-    public async Task The_contract_marks_the_posting_registration_as_provisional()
+    public async Task The_contract_has_no_posting_registration_since_postings_enter_through_Catalog()
     {
         using var client = service.Factory.CreateClient();
 
         var document = await client.GetFromJsonAsync<JsonObject>("/openapi/v1.json", TestContext.Current.CancellationToken);
 
-        var register = document!["paths"]!["/v1/opportunities"]!["post"]!;
-        ((bool?)register["x-provisional"]).ShouldBe(true);
-        ((string?)register["summary"]).ShouldStartWith("Provisional:");
-        register["requestBody"]!["content"]!["application/json"].ShouldNotBeNull();
-    }
-
-    [Fact]
-    public async Task The_contract_describes_how_the_posting_id_is_derived_from_the_link()
-    {
-        using var client = service.Factory.CreateClient();
-
-        var document = await client.GetFromJsonAsync<JsonObject>("/openapi/v1.json", TestContext.Current.CancellationToken);
-
-        var register = document!["paths"]!["/v1/opportunities"]!["post"]!;
-        var description = register["description"]!.GetValue<string>();
-        description.ShouldContain("SHA-1");
-        description.ShouldContain("docs/domain-model.md#link-normalization");
-        var schemas = document["components"]!["schemas"]!;
-        schemas["RegisterPostingRequest"]!["properties"]!.AsObject().ShouldNotContainKey("postingId");
-        schemas["RegisteredOpportunity"]!["properties"]!.AsObject().ShouldContainKey("postingId");
+        document!["paths"]!["/v1/opportunities"]!.AsObject().ShouldNotContainKey("post");
+        var schemas = document["components"]!["schemas"]!.AsObject();
+        schemas.ShouldNotContainKey("RegisterPostingRequest");
+        schemas.ShouldNotContainKey("RegisteredOpportunity");
     }
 
     [Fact]

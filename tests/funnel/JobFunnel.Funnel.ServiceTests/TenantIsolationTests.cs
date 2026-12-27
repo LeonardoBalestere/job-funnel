@@ -45,12 +45,13 @@ public class TenantIsolationTests(FunnelService service)
     public async Task A_posting_another_tenant_registered_still_enters_this_tenants_funnel()
     {
         var link = Postings.NewLink();
+        var postingId = Opportunities.NewPostingId();
         using var other = service.SignedInAs(Opportunities.NewTenant());
-        var othersOpportunity = await FunnelApi.RegisterAsync(other, Postings.Manual(link));
+        var othersOpportunity = await service.RegisterAsync(other, Postings.Manual(link), postingId);
         using var client = service.SignedInAs(Opportunities.NewTenant());
 
-        // RegisterAsync asserts the posting was created, not found already registered.
-        var opportunity = await FunnelApi.RegisterAsync(client, Postings.Manual(link));
+        // RegisterAsync asserts the posting entered this funnel, not that it was found already there.
+        var opportunity = await service.RegisterAsync(client, Postings.Manual(link), postingId);
 
         opportunity.ShouldNotBe(othersOpportunity);
         (await FunnelApi.ListAsync(client)).Select(item => (string?)item!["url"]).ShouldBe([link]);
@@ -60,7 +61,7 @@ public class TenantIsolationTests(FunnelService service)
     public async Task An_anonymous_visitor_never_reads_another_tenants_notes()
     {
         using var owner = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(owner);
+        var opportunity = await service.RegisterAsync(owner);
         using var written = await FunnelApi.ReplaceNotesAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
         written.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var anonymous = service.Factory.CreateClient();
@@ -75,7 +76,7 @@ public class TenantIsolationTests(FunnelService service)
     public async Task A_tenant_can_neither_read_nor_replace_another_tenants_notes()
     {
         using var owner = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(owner);
+        var opportunity = await service.RegisterAsync(owner);
         using var written = await FunnelApi.ReplaceNotesAsync(owner, opportunity, "Private: salary agreed at EUR 80k.");
         written.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var other = service.SignedInAs(Opportunities.NewTenant());

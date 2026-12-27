@@ -23,7 +23,7 @@ The second question was carried into phase 1 as an accepted risk and answered th
 - The full pipeline: build, tests, image, migrations, deployment.
 - Backups, with a restore performed and verified.
 
-Postings do not have an entry point yet. Funnel exposes its internal "register posting" command through a provisional endpoint, which phase 2 removes.
+Postings do not have an entry point yet. Funnel exposes its internal "register posting" command through a provisional endpoint, which phase 2 removed.
 
 Outcome: a usable funnel with postings added by hand.
 

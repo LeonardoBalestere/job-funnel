@@ -84,7 +84,6 @@ app.MapOpenApi();
 var v1 = app.MapGroup("/v1");
 v1.MapOpportunityEndpoints();
 v1.MapReminderSettingsEndpoints();
-v1.MapProvisionalRegistrationEndpoint();
 if (DevelopmentSignIn.IsEnabled(app.Configuration, app.Environment))
 {
     app.MapDevelopmentSignIn(app.Configuration);

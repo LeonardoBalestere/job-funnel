@@ -15,7 +15,7 @@ namespace JobFunnel.Funnel.Infrastructure.Messaging;
 /// <see cref="RecatalogPostingHandler"/>. A redelivered event finds its record and changes nothing.
 /// </summary>
 /// <remarks>
-/// The handler is the one the provisional endpoint calls, unchanged. Its duplicate-registration
+/// The handler is the one phase 1's registration endpoint called, unchanged. Its duplicate-registration
 /// path still holds inside the shared transaction: EF Core saves to a savepoint when a transaction
 /// is open, so a refused insert of a second Opportunity for the posting rolls back to it, and the
 /// processed-event record written before stays in the transaction.
@@ -78,8 +78,8 @@ internal enum PostingCatalogedOutcome
     Registered,
 
     /// <summary>
-    /// The posting was in the funnel already, registered by the provisional endpoint or by
-    /// another event for it; the event is recorded and nothing else changes.
+    /// The posting was in the funnel already, registered in phase 1 or by another event for it;
+    /// the event is recorded and nothing else changes.
     /// </summary>
     AlreadyRegistered,
 
