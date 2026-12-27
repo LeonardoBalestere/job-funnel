@@ -93,6 +93,13 @@ resource "aws_iam_role_policy" "deploy" {
         Action   = "ssm:GetCommandInvocation"
         Resource = "*"
       },
+      {
+        # Each merge's reminders image becomes the function's code (reminders.tf), once it exists.
+        Sid      = "DeployTheRemindersFunction"
+        Effect   = "Allow"
+        Action   = ["lambda:GetFunction", "lambda:UpdateFunctionCode"]
+        Resource = "arn:${data.aws_partition.current.partition}:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${local.reminders_name}"
+      },
     ]
   })
 }

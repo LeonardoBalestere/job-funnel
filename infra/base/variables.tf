@@ -90,7 +90,7 @@ variable "api_hostname" {
 variable "service_images" {
   description = "One container image, and so one ECR repository, per service process: an API or a worker."
   type        = set(string)
-  default     = ["catalog-api", "catalog-worker", "funnel-api", "dashboard-api"]
+  default     = ["catalog-api", "catalog-worker", "funnel-api", "dashboard-api", "reminders"]
 }
 
 variable "image_retention_count" {
@@ -165,5 +165,29 @@ variable "search_agent_callback_urls" {
   validation {
     condition     = alltrue([for url in var.search_agent_callback_urls : startswith(url, "https://")])
     error_message = "Every callback is an https URL."
+  }
+}
+
+variable "reminders" {
+  description = <<-EOT
+    The scheduled Reminders function (ADR 0012), off while null. SES needs the sender verified and,
+    until the account leaves the SES sandbox, the recipient too: applying this creates both identities
+    and SES emails each a verification link. image_tag is the commit whose reminders image is in the
+    registry; the pipeline updates the function on later merges. The schedule is EventBridge
+    Scheduler's, in schedule_timezone.
+  EOT
+  type = object({
+    sender            = string
+    recipient         = string
+    image_tag         = string
+    language          = optional(string, "en")
+    schedule          = optional(string, "cron(0 8 * * ? *)")
+    schedule_timezone = optional(string, "America/Sao_Paulo")
+  })
+  default = null
+
+  validation {
+    condition     = var.reminders == null || contains(["en", "pt"], try(var.reminders.language, "en"))
+    error_message = "The reminders' language must be en or pt."
   }
 }

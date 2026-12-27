@@ -66,9 +66,8 @@ public sealed class FunnelService : IAsyncLifetime
                 .UseSetting("Cors:AllowedOrigin", PersonalSite)
                 // High enough that the tests sharing this instance never reach it.
                 .UseSetting("RateLimiting:Demonstration:PermitLimit", "100000")
-                .ConfigureTestServices(services => services.PostConfigure<JwtBearerOptions>(
-                    JwtBearerDefaults.AuthenticationScheme,
-                    // The pool's published keys are replaced by the test identity provider's, so
+                .ConfigureTestServices(services => services.PostConfigureAll<JwtBearerOptions>(
+                    // Every scheme's: the pool's published keys are replaced by the test identity provider's, so
                     // nothing is fetched; every other validation stays as configured.
                     options =>
                     {
