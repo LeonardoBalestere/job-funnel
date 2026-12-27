@@ -1,3 +1,4 @@
+using JobFunnel.Funnel.Application.Reminders;
 using JobFunnel.Funnel.Domain;
 using JobFunnel.Funnel.Domain.Opportunities;
 
@@ -44,14 +45,25 @@ public abstract record StatusChange
 /// <summary>
 /// Where an Opportunity stands after its Status changed.
 /// </summary>
+/// <param name="Id">The opportunity's id.</param>
+/// <param name="Status">Its status now.</param>
+/// <param name="DiscardReason">Why it was discarded, when it is.</param>
+/// <param name="AppliedAt">When it first reached Applied or a later status, unless a correction cleared it.</param>
+/// <param name="StatusEnteredAt">When it entered its status; a correction keeps the time the status was first reached.</param>
+/// <param name="FollowUpDueAt">When it is or becomes due for a follow-up; null outside Applied and Interview.</param>
+/// <param name="FollowUpDue">Whether it is due for a follow-up now.</param>
+/// <param name="Version">Its version after the change.</param>
 public sealed record StatusChangedOpportunity(
     Guid Id,
     OpportunityStatus Status,
     DiscardReason? DiscardReason,
     DateTimeOffset? AppliedAt,
+    DateTimeOffset StatusEnteredAt,
+    DateTimeOffset? FollowUpDueAt,
+    bool FollowUpDue,
     int Version);
 
-public sealed class ChangeStatusHandler(IOpportunityRepository opportunities, TimeProvider time)
+public sealed class ChangeStatusHandler(IOpportunityRepository opportunities, IReminderSettingsRepository settings, TimeProvider time)
 {
     public async Task<StatusChange> HandleAsync(ChangeStatus command, CancellationToken cancellationToken)
     {
@@ -70,9 +82,10 @@ public sealed class ChangeStatusHandler(IOpportunityRepository opportunities, Ti
             return new StatusChange.VersionConflict();
         }
 
+        var now = time.GetUtcNow();
         try
         {
-            opportunity.ChangeStatus(command.Status, command.DiscardReason, time.GetUtcNow(), Actor.Owner);
+            opportunity.ChangeStatus(command.Status, command.DiscardReason, now, Actor.Owner);
         }
         catch (DomainRuleException broken)
         {
@@ -84,7 +97,15 @@ public sealed class ChangeStatusHandler(IOpportunityRepository opportunities, Ti
             return new StatusChange.VersionConflict();
         }
 
+        var dueAt = opportunity.FollowUpDueAt((await settings.GetAsync(cancellationToken)).FollowUpDays);
         return new StatusChange.Changed(new StatusChangedOpportunity(
-            opportunity.Id, opportunity.Status, opportunity.DiscardReason, opportunity.AppliedAt, opportunity.Version));
+            opportunity.Id,
+            opportunity.Status,
+            opportunity.DiscardReason,
+            opportunity.AppliedAt,
+            opportunity.StatusEnteredAt,
+            dueAt,
+            FollowUpRule.IsDue(dueAt, now),
+            opportunity.Version));
     }
 }

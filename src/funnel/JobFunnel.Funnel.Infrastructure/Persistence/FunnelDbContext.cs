@@ -1,4 +1,5 @@
 using JobFunnel.Funnel.Domain.Opportunities;
+using JobFunnel.Funnel.Domain.Reminders;
 using Microsoft.EntityFrameworkCore;
 
 namespace JobFunnel.Funnel.Infrastructure.Persistence;
@@ -13,6 +14,8 @@ public sealed class FunnelDbContext(DbContextOptions<FunnelDbContext> options) :
     public const string Schema = "funnel";
 
     public DbSet<Opportunity> Opportunities => Set<Opportunity>();
+
+    public DbSet<ReminderSettings> ReminderSettings => Set<ReminderSettings>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
