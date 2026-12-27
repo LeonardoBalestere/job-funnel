@@ -10,6 +10,10 @@
 #   IMAGE_TAG         the commit the image was built from
 #   API_HOSTNAME      the API's public host name
 #   AWS_REGION        the region of Parameter Store
+#   PARAMETER_ROOT    optional: where the parameters are, /job-funnel by default; the on-demand
+#                     EKS cluster's deployment (deploy/managed/deploy.sh) reads /job-funnel-demo
+#   KUBECONFIG        optional: the cluster, k3s's by default
+#   INSTALL_HELM      optional: false where Helm is already installed, as on the pipeline's runner
 #
 # The service's secrets are the parameters under /job-funnel/<release>/: each becomes an
 # environment variable named after the last part of the parameter's name. The data stores the
@@ -22,6 +26,7 @@ set -Eeuo pipefail
 HELM_VERSION=v3.22.1
 CERT_MANAGER_VERSION=v1.21.3
 NAMESPACE=job-funnel
+PARAMETER_ROOT="${PARAMETER_ROOT:-/job-funnel}"
 # Grafana Alloy, which forwards every service's telemetry to Grafana Cloud, and the parameters
 # that say where to and as whom. Until they are in Parameter Store, it is not deployed.
 ALLOY_RELEASE=alloy
@@ -55,7 +60,7 @@ VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
 # installs the AWS CLI.
 export HOME="${HOME:-/root}"
 export PATH="$PATH:/usr/local/bin:/snap/bin"
-export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
@@ -84,6 +89,9 @@ wait_for_cluster() {
 # The root volume, where Helm lives, does not survive an instance replacement, so the first
 # deployment on a new instance installs it again.
 install_helm() {
+  if [[ "${INSTALL_HELM:-true}" = false ]]; then
+    return 0
+  fi
   if [[ "$(helm version --template '{{.Version}}' 2>/dev/null || true)" = "$HELM_VERSION" ]]; then
     return 0
   fi
@@ -126,7 +134,7 @@ sync_secrets() {
   dir=$(mktemp -d)
   chmod 700 "$dir"
 
-  aws ssm get-parameters-by-path --path "/job-funnel/$release" --with-decryption --output json \
+  aws ssm get-parameters-by-path --path "$PARAMETER_ROOT/$release" --with-decryption --output json \
     --query 'Parameters[].{Name: Name, Value: Value}' |
     python3 -c '
 import json, os, re, sys
@@ -145,7 +153,7 @@ for parameter in json.load(sys.stdin) or []:
   for key in "${required[@]}"; do
     if [[ ! -f "$dir/$key" ]]; then
       rm -rf "$dir"
-      log "the parameter /job-funnel/$release/$key is required; see deploy/README.md"
+      log "the parameter $PARAMETER_ROOT/$release/$key is required; see deploy/README.md"
       return 1
     fi
   done
@@ -163,7 +171,7 @@ for parameter in json.load(sys.stdin) or []:
 # Prints which of the named parameters under /job-funnel/<release>/ are not in Parameter Store.
 missing_parameters() {
   local release=$1
-  aws ssm get-parameters-by-path --path "/job-funnel/$release" --output json \
+  aws ssm get-parameters-by-path --path "$PARAMETER_ROOT/$release" --output json \
     --query 'Parameters[].{Name: Name}' |
     python3 -c '
 import json, sys
@@ -198,7 +206,7 @@ deploy_alloy() {
   local missing
   missing=$(missing_parameters "$ALLOY_RELEASE" "${ALLOY_REQUIRED_PARAMETERS[@]}")
   if [[ -n "$missing" ]]; then
-    log "not deploying Alloy: missing parameters under /job-funnel/$ALLOY_RELEASE: $missing; see deploy/README.md"
+    log "not deploying Alloy: missing parameters under $PARAMETER_ROOT/$ALLOY_RELEASE: $missing; see deploy/README.md"
     return 0
   fi
 

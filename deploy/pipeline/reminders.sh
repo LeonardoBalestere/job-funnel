@@ -24,7 +24,7 @@ if ! pushed=$(aws ecr batch-get-image --repository-name "$repository" --image-id
   exit 1
 fi
 
-if [ "$pushed" = 0 ]; then
+if [[ "$pushed" = 0 ]]; then
   aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
   docker tag "$LOCAL_IMAGE" "$image"
   docker push "$image"

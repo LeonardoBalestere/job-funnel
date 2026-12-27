@@ -1,0 +1,3 @@
+# The Let's Encrypt issuer on the on-demand EKS cluster (#79), answering through Traefik.
+acme:
+  ingressClassName: traefik

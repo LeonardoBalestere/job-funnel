@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars and fill in.
+region               = "us-east-1"
+personal_site_origin = "https://example.com"
+
+# Optional.
+# node_count         = 2
+# node_instance_type = "t3.large"
+# api_access_cidrs   = ["203.0.113.10/32"]

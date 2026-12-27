@@ -55,7 +55,7 @@ run "only_the_main_branch_of_this_repository_may_assume_the_deploy_role" {
   }
 }
 
-run "the_deploy_role_may_only_push_images_send_the_remote_command_and_update_the_reminders_function" {
+run "the_deploy_role_may_only_push_images_send_the_remote_command_update_the_reminders_function_and_deploy_the_managed_cluster" {
   command = plan
 
   assert {
@@ -74,8 +74,13 @@ run "the_deploy_role_may_only_push_images_send_the_remote_command_and_update_the
       "ec2:DescribeInstances",
       "lambda:GetFunction",
       "lambda:UpdateFunctionCode",
+      "eks:DescribeCluster",
+      "ssm:GetParametersByPath",
+      "ssm:GetParameter",
+      "route53:ListHostedZonesByName",
+      "route53:ChangeResourceRecordSets",
     ])
-    error_message = "The deploy role must be able to push images, send the remote command and update the Reminders function, and nothing else."
+    error_message = "The deploy role must be able to push images, send the remote command, update the Reminders function and deploy the managed cluster, and nothing else."
   }
 
   assert {
@@ -127,5 +132,36 @@ run "the_deploy_role_updates_only_the_reminders_function" {
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "DeployTheRemindersFunction"
     ]) == "arn:aws:lambda:us-east-1:111122223333:function:job-funnel-reminders"
     error_message = "The deploy role may update the Reminders function and no other."
+  }
+}
+
+run "the_deploy_role_reaches_only_the_managed_cluster_its_parameters_and_its_host_name" {
+  command = plan
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "FindTheManagedCluster"
+    ]) == "arn:aws:eks:us-east-1:111122223333:cluster/job-funnel-demo"
+    error_message = "The deploy role may describe the on-demand cluster and no other."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "ReadTheDemonstrationParameters"
+    ]) == "arn:aws:ssm:us-east-1:111122223333:parameter/job-funnel-demo/*"
+    error_message = "The deploy role may read the demonstration's parameters, never the owner's under /job-funnel."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsNormalizedRecordNames"]
+      if s.Sid == "PointTheDemonstrationHostName"
+    ]) == ["demo.api.example.com"]
+    error_message = "The deploy role may change only the demonstration's host name, never the API's."
+  }
+
+  assert {
+    condition     = output.demo_api_hostname == "demo.api.example.com"
+    error_message = "The demonstration's host name sits under the API's."
   }
 }

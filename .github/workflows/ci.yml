@@ -192,6 +192,22 @@ jobs:
               --set "image.repository=registry.example/$chart,image.tag=test,ingress.host=api.example.com"
           done
 
+      # The on-demand EKS cluster's values (#79), which are deployed only by hand, so a chart change
+      # that breaks them shows here rather than at the next demonstration.
+      - name: Lint the managed environment
+        working-directory: deploy
+        run: |
+          for chart in funnel-api catalog-api catalog-worker dashboard-api; do
+            helm lint --strict "charts/$chart" --values "environments/managed/$chart.yaml" \
+              --set "image.repository=registry.example/$chart,image.tag=test,ingress.host=demo.example.com,secrets.checksum=test"
+          done
+          helm lint --strict charts/platform --values environments/managed/platform.yaml
+          helm lint --strict charts/sql-server --values environments/managed/sql-server.yaml \
+            --set secrets.checksum=test,backup.region=us-east-1
+          for chart in rabbitmq mongodb redis; do
+            helm lint --strict "charts/$chart" --values "environments/managed/$chart.yaml" --set credentials.checksum=test
+          done
+
       - name: Test the charts
         working-directory: deploy
         run: helm unittest charts/funnel-api charts/platform charts/sql-server charts/rabbitmq charts/mongodb charts/catalog-api charts/catalog-worker charts/dashboard-api charts/redis
@@ -273,7 +289,7 @@ jobs:
 
       - name: Check the scripts
         run: >
-          shellcheck deploy/node/*.sh deploy/node/tests/*.sh deploy/pipeline/*.sh deploy/pipeline/tests/*.sh
+          shellcheck deploy/node/*.sh deploy/node/tests/*.sh deploy/pipeline/*.sh deploy/pipeline/tests/*.sh deploy/managed/*.sh deploy/managed/tests/*.sh
           deploy/restore/*.sh deploy/restore/tests/*.sh
           deploy/recovery/*.sh deploy/recovery/tests/*.sh
           deploy/charts/sql-server/files/*.sh deploy/charts/sql-server/files/tests/*.sh
@@ -284,6 +300,7 @@ jobs:
           deploy/node/tests/deploy_test.sh
           deploy/pipeline/tests/deploy_test.sh
           deploy/pipeline/tests/reminders_test.sh
+          deploy/managed/tests/deploy_test.sh
           deploy/recovery/tests/recovery_test.sh
           deploy/charts/sql-server/files/tests/backup_test.sh
           deploy/charts/sql-server/files/tests/upload_test.sh

@@ -1,0 +1,14 @@
+# SQL Server on the on-demand EKS cluster, which serves only the demonstration (#79). Its data is an
+# EBS volume of the gp3 class the deployment creates, deleted with the cluster. The deployment adds the
+# secrets' checksum.
+storage:
+  className: gp3
+  size: 10Gi
+
+secrets:
+  # Created by the deployment from the parameters under /job-funnel-demo/sql-server.
+  name: sql-server-parameters
+
+backup:
+  # The demonstration's data is seeded again whenever the cluster is created: nothing to back up.
+  enabled: false

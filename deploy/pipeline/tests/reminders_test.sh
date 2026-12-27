@@ -38,7 +38,7 @@ STUB
   cat >"$root/bin/docker" <<STUB
 #!/bin/bash
 echo "docker \$*" >>"$root/calls"
-[ "\$1" = login ] && cat >/dev/null
+[[ "\$1" = login ]] && cat >/dev/null
 exit 0
 STUB
   chmod +x "$root/bin/aws" "$root/bin/docker"
@@ -93,5 +93,5 @@ root=$(scenario absent denied)
 run "$root"
 check "a function the role may not see yet is a notice" "[ $? = 0 ] && grep -q '::notice::' '$root/output'"
 
-[ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }
+[[ "$failures" = 0 ]] || { echo "$failures failed"; exit 1; }
 echo "all passed"
