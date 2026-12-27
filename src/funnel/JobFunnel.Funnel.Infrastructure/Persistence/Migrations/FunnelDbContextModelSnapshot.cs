@@ -19,7 +19,7 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("funnel")
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -55,6 +55,9 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTimeOffset>("StatusEnteredAt")
+                        .HasColumnType("datetimeoffset");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier")
@@ -155,7 +158,8 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("TenantId", "PostingId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_Opportunities_TenantId_PostingId");
 
                     b.ToTable("Opportunities", "funnel");
                 });
@@ -201,6 +205,20 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "OpportunityId", "OccurredAt");
 
                     b.ToTable("Transitions", "funnel");
+                });
+
+            modelBuilder.Entity("JobFunnel.Funnel.Domain.Reminders.ReminderSettings", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("TenantId");
+
+                    b.Property<int>("FollowUpDays")
+                        .HasColumnType("int");
+
+                    b.HasKey("TenantId");
+
+                    b.ToTable("ReminderSettings", "funnel");
                 });
 
             modelBuilder.Entity("JobFunnel.Funnel.Domain.Opportunities.Transition", b =>

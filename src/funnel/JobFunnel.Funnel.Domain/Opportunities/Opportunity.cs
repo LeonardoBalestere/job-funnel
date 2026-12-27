@@ -20,6 +20,7 @@ public sealed class Opportunity
         Snapshot = snapshot;
         Status = snapshot.Origin == Origin.Manual ? OpportunityStatus.ToApply : OpportunityStatus.New;
         CreatedAt = at;
+        StatusEnteredAt = at;
         UpdatedAt = at;
         Version = 1;
     }
@@ -51,7 +52,18 @@ public sealed class Opportunity
     /// </summary>
     public DateTimeOffset? AppliedAt { get; private set; }
 
+    /// <summary>
+    /// When the owner last recorded a Follow-up; null when they never did.
+    /// </summary>
     public DateTimeOffset? LastFollowUpAt { get; private set; }
+
+    /// <summary>
+    /// When the Opportunity entered its current Status, as its surviving history tells it: a
+    /// Correction back to a Status returns to the moment that Status was first reached, since the
+    /// Transitions it undoes no longer count (Funnel rule 3). The Follow-up Period is measured from
+    /// it (rule 6).
+    /// </summary>
+    public DateTimeOffset StatusEnteredAt { get; private set; }
 
     public DateTimeOffset CreatedAt { get; private set; }
 
@@ -240,6 +252,30 @@ public sealed class Opportunity
         MarkChanged(at);
     }
 
+    /// <summary>
+    /// The owner records having asked the company for a response, which restarts the Follow-up
+    /// Period (Funnel rule 6). Only an Opportunity in <see cref="OpportunityStatus.Applied"/> or
+    /// <see cref="OpportunityStatus.Interview"/> is waiting on the company. A Follow-up is not a
+    /// Transition.
+    /// </summary>
+    public void RecordFollowUp(DateTimeOffset at)
+    {
+        if (!FollowUpRule.Applies(Status))
+        {
+            throw new DomainRuleException($"A follow-up is recorded only in Applied or Interview, not in {Status}.");
+        }
+
+        LastFollowUpAt = at;
+        MarkChanged(at);
+    }
+
+    /// <summary>
+    /// When the Opportunity is, or becomes, due for a Follow-up under a Follow-up Period of
+    /// <paramref name="followUpDays"/>; null when its Status waits on no one (Funnel rule 6).
+    /// </summary>
+    public DateTimeOffset? FollowUpDueAt(int followUpDays) =>
+        FollowUpRule.DueAt(Status, StatusEnteredAt, LastFollowUpAt, followUpDays);
+
     // The discard is the latest Transition of a discarded Opportunity: a Correction never reaches
     // one, since a discarded Opportunity is reopened before it is corrected.
     private OpportunityStatus StatusBeforeDiscard => _transitions[^1].FromStatus;
@@ -251,9 +287,27 @@ public sealed class Opportunity
 
     private void Record(Transition transition)
     {
+        StatusEnteredAt = IsCorrection(transition)
+            ? ReachedInSurvivingHistory(transition.ToStatus) ?? transition.OccurredAt
+            : transition.OccurredAt;
         _transitions.Add(transition);
         MarkChanged(transition.OccurredAt);
     }
+
+    // A move back to an earlier Status of the funnel; reopening a discarded Opportunity is not one.
+    private static bool IsCorrection(Transition transition) =>
+        transition.FromStatus != OpportunityStatus.Discarded
+        && transition.ToStatus != OpportunityStatus.Discarded
+        && transition.ToStatus < transition.FromStatus;
+
+    // When the Transitions that still count last brought the Opportunity to <paramref name="status"/>,
+    // by moving forward to it or reopening to it. Null when it was only reached by skipping past it,
+    // in a Transition the Correction voided; the Correction itself is then the best known entry.
+    private DateTimeOffset? ReachedInSurvivingHistory(OpportunityStatus status) =>
+        _transitions
+            .Where(t => !t.Voided && !IsCorrection(t) && t.ToStatus == status)
+            .Select(t => (DateTimeOffset?)t.OccurredAt)
+            .LastOrDefault();
 
     private void MarkChanged(DateTimeOffset at)
     {

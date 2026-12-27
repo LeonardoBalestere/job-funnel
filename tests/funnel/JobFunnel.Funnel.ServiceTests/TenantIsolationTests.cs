@@ -125,7 +125,7 @@ public class TenantIsolationTests(FunnelService service)
             tables.Add((reader.GetString(0), reader.GetInt32(1) == 1, reader.GetInt32(2)));
         }
 
-        tables.Select(t => t.Name).ShouldBe(["funnel.Opportunities", "funnel.Transitions"], ignoreOrder: true);
+        tables.Select(t => t.Name).ShouldBe(["funnel.Opportunities", "funnel.Transitions", "funnel.ReminderSettings"], ignoreOrder: true);
         tables.ShouldAllBe(t => t.HasTenant && t.Predicates == 3);
     }
 

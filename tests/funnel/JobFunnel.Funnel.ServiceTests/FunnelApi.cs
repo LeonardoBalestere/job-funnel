@@ -15,6 +15,19 @@ internal static class FunnelApi
 
     public static Uri NotesOf(string opportunityId) => new($"/v1/opportunities/{opportunityId}/notes", UriKind.Relative);
 
+    public static readonly Uri ReminderSettingsUri = new("/v1/reminder-settings", UriKind.Relative);
+
+    public static Uri FollowUpsOf(string opportunityId) => new($"/v1/opportunities/{opportunityId}/follow-ups", UriKind.Relative);
+
+    public static Task<HttpResponseMessage> RecordFollowUpAsync(HttpClient client, string opportunityId) =>
+        client.PostAsync(FollowUpsOf(opportunityId), content: null, Cancellation);
+
+    public static Task<HttpResponseMessage> ReplaceReminderSettingsAsync(HttpClient client, JsonObject settings) =>
+        client.PutAsJsonAsync(ReminderSettingsUri, settings, Cancellation);
+
+    public static async Task<JsonObject> ReadReminderSettingsAsync(HttpClient client) =>
+        (await client.GetFromJsonAsync<JsonObject>(ReminderSettingsUri, Cancellation))!;
+
     public static Uri TransitionsOf(string opportunityId) => new($"/v1/opportunities/{opportunityId}/transitions", UriKind.Relative);
 
     /// <summary>

@@ -3,8 +3,10 @@ using JobFunnel.Funnel.Api.Health;
 using JobFunnel.Funnel.Api.Identity;
 using JobFunnel.Funnel.Api.OpenApi;
 using JobFunnel.Funnel.Api.Opportunities;
+using JobFunnel.Funnel.Api.Reminders;
 using JobFunnel.Funnel.Api.Tenancy;
 using JobFunnel.Funnel.Application.Opportunities;
+using JobFunnel.Funnel.Application.Reminders;
 using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Infrastructure;
 using JobFunnel.Funnel.Infrastructure.Persistence;
@@ -31,6 +33,9 @@ builder.Services.AddFunnelInfrastructure(builder.Configuration);
 builder.Services.AddScoped<RegisterPostingHandler>();
 builder.Services.AddScoped<ReplaceNotesHandler>();
 builder.Services.AddScoped<ChangeStatusHandler>();
+builder.Services.AddScoped<RecordFollowUpHandler>();
+builder.Services.AddScoped<ReadReminderSettingsHandler>();
+builder.Services.AddScoped<ChangeReminderSettingsHandler>();
 builder.Services.AddFunnelHealthChecks();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -65,6 +70,7 @@ app.MapFunnelHealthChecks();
 app.MapOpenApi();
 var v1 = app.MapGroup("/v1");
 v1.MapOpportunityEndpoints();
+v1.MapReminderSettingsEndpoints();
 v1.MapProvisionalRegistrationEndpoint();
 if (DevelopmentSignIn.IsEnabled(app.Configuration, app.Environment))
 {

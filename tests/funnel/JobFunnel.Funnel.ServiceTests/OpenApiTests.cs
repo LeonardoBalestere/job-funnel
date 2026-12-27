@@ -60,4 +60,25 @@ public class OpenApiTests(FunnelService service)
         schemas["OpportunitySummary"]!["properties"]!.AsObject().ShouldContainKey("version");
         schemas["ChangeStatusRequest"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["status", "discardReason", "version"], ignoreOrder: true);
     }
+
+    [Fact]
+    public async Task The_contract_describes_follow_ups_and_the_reminder_settings()
+    {
+        using var client = service.Factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonObject>("/openapi/v1.json", TestContext.Current.CancellationToken);
+
+        var followUp = document!["paths"]!["/v1/opportunities/{id}/follow-ups"]!["post"]!;
+        followUp["responses"]!.AsObject().Select(r => r.Key).ShouldBe(["200", "404", "422"], ignoreOrder: true);
+        var settings = document["paths"]!["/v1/reminder-settings"]!.AsObject();
+        settings.Select(o => o.Key).ShouldBe(["get", "put"], ignoreOrder: true);
+        var schemas = document["components"]!["schemas"]!;
+        var summary = schemas["OpportunitySummary"]!["properties"]!.AsObject();
+        foreach (var field in new[] { "followUpDue", "followUpDueAt", "lastFollowUpAt", "statusEnteredAt" })
+        {
+            summary.ShouldContainKey(field);
+        }
+
+        schemas["ReminderSettingsView"]!["properties"]!.AsObject().ShouldContainKey("followUpDays");
+    }
 }
