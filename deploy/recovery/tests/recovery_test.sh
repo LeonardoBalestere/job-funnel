@@ -90,7 +90,9 @@ echo "kubectl \$*" >>"$root/node-calls"
 case "\$*" in
   "top pods"*)
     echo "job-funnel    funnel-api-5d8f7c9b6-abcde    2m    118Mi"
-    echo "job-funnel    sql-server-0                  9m    1480Mi" ;;
+    echo "job-funnel    sql-server-0                  9m    1480Mi"
+    # A pod using less than a MiB, as svclb-traefik does, is reported at 0.
+    echo "kube-system   svclb-traefik-x1y2z           0m    0Mi" ;;
   exec*) cat >"$root/sql"; cat "$root/fingerprint" ;;
   "get job"*) echo Complete ;;
   "get nodes,persistentvolumes"*) cat "$root/cluster" ;;
@@ -147,6 +149,8 @@ check "the node's memory in use is its total less what is available" \
 check "with what is left of it" grep -qE "node: left +4700 +4700" "$root/output"
 check "each pod's memory is listed" grep -qE "job-funnel/sql-server-0 +1480 +1480" "$root/output"
 check "and the pods' total" grep -qE "all pods +1598 +1598" "$root/output"
+check "a pod using 0 MiB is listed at 0" grep -qE "kube-system/svclb-traefik-x1y2z +0 +0" "$root/output"
+check "and the summary goes on to the requests and limits" grep -qF "What each pod asks for" "$root/output"
 check "the node's processes are added up by name" grep -qE "^ +200 k3s-server" "$root/output"
 check "one sample is taken unless asked for more" test "$(wc -l <"$root/free-calls")" -eq 1
 rm -rf "$root"

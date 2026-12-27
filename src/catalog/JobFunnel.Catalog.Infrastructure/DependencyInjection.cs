@@ -47,6 +47,8 @@ public static class DependencyInjection
         if (!string.IsNullOrWhiteSpace(section[nameof(RabbitMqOptions.Host)]))
         {
             services.AddHostedService<OutboxPublisher>();
+            services.AddSingleton<OutboxReplay>();
+            services.AddSingleton<CatalogOutboxReplay>();
         }
 
         return services;

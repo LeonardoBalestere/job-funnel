@@ -42,6 +42,8 @@ public static class FunnelMessaging
             services.AddSingleton<PostingCatalogedProcessor>();
             services.AddScoped<Application.Opportunities.RecatalogPostingHandler>();
             services.AddHostedService<PostingCatalogedConsumer>();
+            services.AddSingleton<OutboxReplay>();
+            services.AddSingleton<FunnelOutboxReplay>();
         }
 
         return services;

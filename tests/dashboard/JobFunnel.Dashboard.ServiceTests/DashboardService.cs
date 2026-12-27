@@ -81,6 +81,7 @@ public sealed class DashboardService : IAsyncLifetime
             try
             {
                 await _publisher.QueueDeclarePassiveAsync("dashboard.events");
+                await _publisher.QueueDeclarePassiveAsync(JobFunnel.Messaging.OutboxReplay.DashboardQueue);
                 return true;
             }
             catch (RabbitMQ.Client.Exceptions.OperationInterruptedException)
@@ -107,6 +108,26 @@ public sealed class DashboardService : IAsyncLifetime
             json,
             Cancellation);
     }
+
+    /// <summary>
+    /// Sends <paramref name="body"/> to the replay queue as a producer's replay does: straight to
+    /// the queue, through the default exchange, with the event's id as the message id.
+    /// </summary>
+    public async Task ReplayAsync(string type, object body)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(body, Json);
+        var id = JsonDocument.Parse(json).RootElement.GetProperty("id").GetString();
+        await _publisher!.BasicPublishAsync(
+            "",
+            JobFunnel.Messaging.OutboxReplay.DashboardQueue,
+            mandatory: false,
+            new BasicProperties { Type = type, MessageId = id, ContentType = "application/json", Persistent = true },
+            json,
+            Cancellation);
+    }
+
+    public async Task<long> ReplayDeadLettersAsync() =>
+        (await _publisher!.QueueDeclarePassiveAsync($"{JobFunnel.Messaging.OutboxReplay.DashboardQueue}.dead")).MessageCount;
 
     public Task PublishRawAsync(string type, string routingKey, string body) =>
         _publisher!.BasicPublishAsync(

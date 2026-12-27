@@ -154,4 +154,40 @@ public class TimelineTests(DashboardService service)
         await service.TimelineWhenAsync(tenant, postingId, _ => true);
         (await service.DeadLettersAsync()).ShouldBe(before);
     }
+
+    [Fact]
+    public async Task Replaying_the_producers_outboxes_twice_gives_the_same_timelines()
+    {
+        var tenant = Guid.NewGuid();
+        var postingId = NewPostingId();
+        var opportunity = Guid.NewGuid();
+        var history = new (string Type, object Body)[]
+        {
+            ("PostingCataloged", Cataloged(tenant, postingId)),
+            ("OpportunityStatusChanged", StatusChanged(tenant, postingId, opportunity, 2, "New", "Applied", day: 1)),
+            ("FollowUpScheduled", new { id = Guid.NewGuid(), tenantId = tenant, opportunityId = opportunity }),
+            ("OpportunityStatusChanged", StatusChanged(tenant, postingId, opportunity, 3, "Applied", "Interview", day: 4)),
+        };
+
+        foreach (var (type, body) in history)
+        {
+            await service.ReplayAsync(type, body);
+        }
+
+        var first = await service.TimelineWhenAsync(tenant, postingId, t => t["OpportunityVersion"].AsInt32 == 3);
+        foreach (var (type, body) in history)
+        {
+            await service.ReplayAsync(type, body);
+        }
+
+        // A posting replayed last tells the second replay was consumed: the queue is in order.
+        var marker = NewPostingId();
+        await service.ReplayAsync("PostingCataloged", Cataloged(tenant, marker));
+        await service.TimelineWhenAsync(tenant, marker, _ => true);
+
+        (await service.TimelineAsync(tenant, postingId)).ShouldBe(first);
+        Stages(first).ShouldBe(["New", "ToApply", "Applied", "Interview"]);
+        // An event Dashboard does not consume is passed over, not dead-lettered.
+        (await service.ReplayDeadLettersAsync()).ShouldBe(0);
+    }
 }

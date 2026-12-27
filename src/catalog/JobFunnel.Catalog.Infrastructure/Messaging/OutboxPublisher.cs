@@ -34,16 +34,7 @@ internal sealed class OutboxPublisher(
 
         foreach (var message in pending)
         {
-            await publish(
-                new OutboxEvent(
-                    message.Id,
-                    message.TenantId,
-                    message.Type,
-                    message.Payload,
-                    new DateTimeOffset(DateTime.SpecifyKind(message.OccurredAt, DateTimeKind.Utc)),
-                    message.TraceParent,
-                    message.TraceState),
-                cancellationToken);
+            await publish(message.ToEvent(), cancellationToken);
             await database.Outbox.UpdateOneAsync(
                 m => m.Id == message.Id,
                 Builders<OutboxDocument>.Update.Set(m => m.PublishedAt, Time.GetUtcNow().UtcDateTime),

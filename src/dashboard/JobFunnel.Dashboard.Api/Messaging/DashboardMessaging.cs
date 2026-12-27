@@ -19,6 +19,11 @@ public static class DashboardMessaging
 
     public const string QueueName = "dashboard.events";
 
+    /// <summary>
+    /// The queue the producers' replays go to (<see cref="JobFunnel.Messaging.OutboxReplay"/>).
+    /// </summary>
+    public const string ReplayQueueName = JobFunnel.Messaging.OutboxReplay.DashboardQueue;
+
     public const string PostingCatalogedType = "PostingCataloged";
     public const string PostingRecatalogedType = "PostingRecataloged";
     public const string TaxonomyChangedType = "TaxonomyChanged";
@@ -41,6 +46,7 @@ public static class DashboardMessaging
         if (!string.IsNullOrWhiteSpace(section[nameof(RabbitMqOptions.Host)]))
         {
             services.AddHostedService<DashboardConsumer>();
+            services.AddHostedService<DashboardReplayConsumer>();
         }
 
         return services;
@@ -52,7 +58,7 @@ public static class DashboardMessaging
 /// conditioned on the version the event carries, so a redelivery or a late event changes nothing;
 /// an unreadable event is dead-lettered at once, and any other failure is retried.
 /// </summary>
-internal sealed partial class DashboardConsumer(
+internal partial class DashboardConsumer(
     TimelineStore store,
     SummaryCache cache,
     IOptions<RabbitMqOptions> options,
@@ -60,6 +66,12 @@ internal sealed partial class DashboardConsumer(
     ILogger<DashboardConsumer> logger) : RetryingConsumer(options, time, logger)
 {
     protected override string Queue => DashboardMessaging.QueueName;
+
+    /// <summary>
+    /// Whether an event of a type Dashboard does not consume is passed over rather than
+    /// dead-lettered: a replay carries the producer's whole log.
+    /// </summary>
+    protected virtual bool PassesOverOtherTypes => false;
 
     protected override IReadOnlyList<string> RoutingKeys { get; } =
     [
@@ -81,6 +93,7 @@ internal sealed partial class DashboardConsumer(
             DashboardMessaging.PostingCatalogedType or DashboardMessaging.PostingRecatalogedType => await ApplyPostingAsync(Read<PostingMessage>(message), cancellationToken),
             DashboardMessaging.OpportunityStatusChangedType => await ApplyStatusAsync(Read<StatusChangedMessage>(message), cancellationToken),
             DashboardMessaging.TaxonomyChangedType => await ApplyTaxonomyAsync(Read<TaxonomyChangedMessage>(message), cancellationToken),
+            _ when PassesOverOtherTypes => false,
             _ => throw new UndeliverableMessageException($"Dashboard does not consume {type ?? "untyped"} messages."),
         };
         Activity.Current?.SetTag("job_funnel.outcome", changed ? "Applied" : "AlreadyApplied");
@@ -172,6 +185,25 @@ internal sealed partial class DashboardConsumer(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Processed event {EventId} of type {Type}: changed {Changed}")]
     private static partial void LogProcessed(ILogger logger, string? eventId, string? type, bool changed);
+}
+
+/// <summary>
+/// Consumes the producers' replays as the live events, with the same writes: an event already
+/// applied changes nothing, so replaying twice gives the same Timelines. Its queue is bound to
+/// nothing; a replay publishes to it directly.
+/// </summary>
+internal sealed class DashboardReplayConsumer(
+    TimelineStore store,
+    SummaryCache cache,
+    IOptions<RabbitMqOptions> options,
+    TimeProvider time,
+    ILogger<DashboardConsumer> logger) : DashboardConsumer(store, cache, options, time, logger)
+{
+    protected override string Queue => DashboardMessaging.ReplayQueueName;
+
+    protected override IReadOnlyList<string> RoutingKeys => [];
+
+    protected override bool PassesOverOtherTypes => true;
 }
 
 internal sealed record PostingMessage(

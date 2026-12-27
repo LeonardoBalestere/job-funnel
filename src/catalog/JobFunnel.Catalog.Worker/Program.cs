@@ -1,5 +1,6 @@
 using JobFunnel.Catalog.Infrastructure;
 using JobFunnel.Catalog.Infrastructure.Health;
+using JobFunnel.Catalog.Infrastructure.Messaging;
 using JobFunnel.Catalog.Infrastructure.Telemetry;
 using Serilog;
 using Serilog.Formatting.Compact;
@@ -26,6 +27,15 @@ builder.Services.AddCatalogOutboxPublisher(builder.Configuration);
 builder.Services.AddCatalogHealthChecks();
 
 var app = builder.Build();
+
+// `replay-outbox` re-publishes the whole outbox to Dashboard's replay queue and exits; the owner runs
+// it once, in the running pod, to build the first Timelines (deploy/README.md).
+if (args is ["replay-outbox", ..])
+{
+    await app.Services.GetRequiredService<CatalogOutboxReplay>().ReplayAsync(app.Lifetime.ApplicationStopping);
+    return;
+}
+
 app.MapCatalogHealthChecks();
 await app.RunAsync();
 
