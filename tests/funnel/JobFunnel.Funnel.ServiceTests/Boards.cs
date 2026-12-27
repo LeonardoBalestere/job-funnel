@@ -98,6 +98,32 @@ internal static class Boards
         public IReadOnlyList<OpportunityCreated> Heard => [.. _heard];
 
         /// <summary>
+        /// Waits until the board is in its tenant's group, by sending <paramref name="probe"/>
+        /// until it hears one, then forgets what it heard. The hub adds a connection to its group
+        /// after the client's start has returned, so a message sent at once could miss it.
+        /// </summary>
+        public async Task JoinedAsync(Func<Task> probe)
+        {
+            ArgumentNullException.ThrowIfNull(probe);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            do
+            {
+                await probe();
+            }
+            while (!await _arrived.WaitAsync(TimeSpan.FromMilliseconds(100), timeout.Token));
+
+            // Probes still on their way arrive within moments; drop them with the first.
+            await Task.Delay(200, timeout.Token);
+            while (_arrived.CurrentCount > 0)
+            {
+                await _arrived.WaitAsync(timeout.Token);
+            }
+
+            _heard.Clear();
+        }
+
+        /// <summary>
         /// Waits for the next message, up to ten seconds.
         /// </summary>
         public async Task<bool> HearsAsync() =>

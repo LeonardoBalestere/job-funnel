@@ -27,6 +27,7 @@ public class LiveBoardTests(FunnelService service)
         var owner = Opportunities.NewTenant();
         var host = OwnedBy(owner);
         await using var board = await Boards.OpenAsync(host, IdentityProvider.AccessToken(subject: owner.Value));
+        await board.JoinedAsync(() => TellAsync(host, owner, NewOpportunity()));
         var created = NewOpportunity();
 
         await TellAsync(host, Opportunities.NewTenant(), NewOpportunity());
@@ -43,6 +44,7 @@ public class LiveBoardTests(FunnelService service)
         var owner = Opportunities.NewTenant();
         var host = OwnedBy(owner);
         await using var board = await Boards.OpenAsync(host);
+        await board.JoinedAsync(() => TellAsync(host, TenantId.Demonstration, NewOpportunity()));
         var created = NewOpportunity();
 
         await TellAsync(host, owner, NewOpportunity());
