@@ -10,14 +10,17 @@ account=$(aws sts get-caller-identity --query Account --output text)
 registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
 repository="job-funnel/reminders"
 image="$registry/$repository:$IMAGE_TAG"
+errors=$(mktemp)
+trap 'rm -f "$errors"' EXIT
 
 if ! pushed=$(aws ecr batch-get-image --repository-name "$repository" --image-ids "imageTag=$IMAGE_TAG" \
-  --query 'length(images)' --output text 2>/tmp/ecr-error); then
-  if grep -q RepositoryNotFoundException /tmp/ecr-error; then
-    echo "::notice::$repository does not exist yet: apply infra/base to create it (deploy/README.md, Reminders)."
+  --query 'length(images)' --output text 2>"$errors"); then
+  # Before infra/base is applied, the repository is missing, or the deploy role may not read it yet.
+  if grep -qE 'RepositoryNotFoundException|AccessDeniedException' "$errors"; then
+    echo "::notice::$repository is not there for the pipeline yet: apply infra/base (deploy/README.md, Reminders)."
     exit 0
   fi
-  cat /tmp/ecr-error >&2
+  cat "$errors" >&2
   exit 1
 fi
 
@@ -29,12 +32,13 @@ else
   echo "$image is already in the registry"
 fi
 
-if ! aws lambda get-function --function-name "$FUNCTION" --query 'Configuration.FunctionName' --output text >/dev/null 2>/tmp/lambda-error; then
-  if grep -q ResourceNotFoundException /tmp/lambda-error; then
+if ! aws lambda get-function --function-name "$FUNCTION" --query 'Configuration.FunctionName' --output text >/dev/null 2>"$errors"; then
+  # Missing while var.reminders is null; before infra/base is applied, the role may not look yet.
+  if grep -qE 'ResourceNotFoundException|AccessDeniedException' "$errors"; then
     echo "::notice::$FUNCTION does not exist yet; $image is ready for it. Set var.reminders with image_tag = \"$IMAGE_TAG\" and apply infra/base."
     exit 0
   fi
-  cat /tmp/lambda-error >&2
+  cat "$errors" >&2
   exit 1
 fi
 

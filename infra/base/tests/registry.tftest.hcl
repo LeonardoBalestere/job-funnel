@@ -16,7 +16,7 @@ run "there_is_one_repository_per_service_image" {
   command = plan
 
   assert {
-    condition     = toset([for r in aws_ecr_repository.service : r.name]) == toset(["job-funnel/catalog-api", "job-funnel/catalog-worker", "job-funnel/funnel-api", "job-funnel/dashboard-api"])
+    condition     = toset([for r in aws_ecr_repository.service : r.name]) == toset(["job-funnel/catalog-api", "job-funnel/catalog-worker", "job-funnel/funnel-api", "job-funnel/dashboard-api", "job-funnel/reminders"])
     error_message = "Each service image must have its own repository."
   }
 
