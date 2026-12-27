@@ -2,6 +2,7 @@ using System.Diagnostics;
 using JobFunnel.Messaging;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace JobFunnel.Funnel.Infrastructure.Messaging;
 
@@ -40,6 +41,7 @@ public static class FunnelMessaging
         {
             services.AddHostedService<OutboxPublisher>();
             services.AddSingleton<PostingCatalogedProcessor>();
+            services.TryAddSingleton<Application.Opportunities.IOpportunityFeed, Application.Opportunities.SilentOpportunityFeed>();
             services.AddScoped<Application.Opportunities.RecatalogPostingHandler>();
             services.AddHostedService<PostingCatalogedConsumer>();
             services.AddSingleton<OutboxReplay>();

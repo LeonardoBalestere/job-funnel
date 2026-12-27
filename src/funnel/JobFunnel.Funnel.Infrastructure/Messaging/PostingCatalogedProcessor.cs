@@ -5,6 +5,7 @@ using JobFunnel.Funnel.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace JobFunnel.Funnel.Infrastructure.Messaging;
 
@@ -13,6 +14,7 @@ namespace JobFunnel.Funnel.Infrastructure.Messaging;
 /// to the event's tenant, it records the event as processed and, in the same transaction,
 /// registers the posting with <see cref="RegisterPostingHandler"/> or applies its new version with
 /// <see cref="RecatalogPostingHandler"/>. A redelivered event finds its record and changes nothing.
+/// Once a new Opportunity is committed, the tenant's open boards hear of it (<see cref="IOpportunityFeed"/>).
 /// </summary>
 /// <remarks>
 /// The handler is the one phase 1's registration endpoint called, unchanged. Its duplicate-registration
@@ -20,7 +22,11 @@ namespace JobFunnel.Funnel.Infrastructure.Messaging;
 /// is open, so a refused insert of a second Opportunity for the posting rolls back to it, and the
 /// processed-event record written before stays in the transaction.
 /// </remarks>
-internal sealed class PostingCatalogedProcessor(IServiceScopeFactory scopes, TimeProvider time)
+internal sealed partial class PostingCatalogedProcessor(
+    IServiceScopeFactory scopes,
+    TimeProvider time,
+    IOpportunityFeed feed,
+    ILogger<PostingCatalogedProcessor> logger)
 {
     public async Task<PostingCatalogedOutcome> ProcessAsync(PostingCatalogedEvent cataloged, CancellationToken cancellationToken) =>
         await ProcessAsync(cataloged, recataloged: false, cancellationToken);
@@ -69,8 +75,31 @@ internal sealed class PostingCatalogedProcessor(IServiceScopeFactory scopes, Tim
         var registration = await scope.ServiceProvider.GetRequiredService<RegisterPostingHandler>()
             .HandleAsync(new RegisterPosting(cataloged.PostingId, cataloged.ToSnapshot()), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return registration.AlreadyRegistered ? PostingCatalogedOutcome.AlreadyRegistered : PostingCatalogedOutcome.Registered;
+        if (registration.AlreadyRegistered)
+        {
+            return PostingCatalogedOutcome.AlreadyRegistered;
+        }
+
+        await TellBoardsAsync(new TenantId(cataloged.TenantId), new OpportunityCreated(registration.OpportunityId, cataloged.PostingId), cancellationToken);
+        return PostingCatalogedOutcome.Registered;
     }
+
+    // After the commit, so a board never reloads before the Opportunity is there. The event is
+    // processed whatever happens here: retrying it would find it processed and tell nobody.
+    private async Task TellBoardsAsync(TenantId tenant, OpportunityCreated created, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await feed.OpportunityCreatedAsync(tenant, created, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogNotTold(logger, exception, created.OpportunityId);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The open boards were not told of Opportunity {OpportunityId}")]
+    private static partial void LogNotTold(ILogger logger, Exception exception, Guid opportunityId);
 }
 
 internal enum PostingCatalogedOutcome
