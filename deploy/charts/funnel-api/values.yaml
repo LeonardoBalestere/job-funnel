@@ -44,5 +44,13 @@ migrations:
   # Runs `migrate` with the release's image before each deployment (templates/migrations-job.yaml).
   enabled: true
 
+messaging:
+  # The broker's host in the namespace. Empty: the service publishes nothing, and its events wait
+  # in its outbox.
+  host: ""
+  # The Secret with RABBITMQ_DEFAULT_USER and RABBITMQ_DEFAULT_PASS, the broker's credentials,
+  # which the deployment generates.
+  credentialsSecret: ""
+
 # Non-secret environment variables, as name: value.
 env: {}

@@ -13,7 +13,8 @@
 #
 # The service's secrets are the parameters under /job-funnel/<release>/: each becomes an
 # environment variable named after the last part of the parameter's name. The data stores the
-# service uses are deployed before it, each with its own parameters under /job-funnel/<store>/.
+# service uses are deployed before it, each with its own parameters under /job-funnel/<store>/;
+# RabbitMQ's credentials are generated on the node instead.
 set -Eeuo pipefail
 
 : "${RELEASE:?}" "${ENVIRONMENT:?}" "${IMAGE_REPOSITORY:?}" "${IMAGE_TAG:?}" "${API_HOSTNAME:?}" "${AWS_REGION:?}"
@@ -29,6 +30,11 @@ ALLOY_REQUIRED_PARAMETERS=(GRAFANA_CLOUD_OTLP_ENDPOINT GRAFANA_CLOUD_INSTANCE_ID
 # The data stores every service shares, with the parameters each cannot start without.
 SQL_SERVER_RELEASE=sql-server
 SQL_SERVER_REQUIRED_PARAMETERS=(MSSQL_SA_PASSWORD)
+RABBITMQ_RELEASE=rabbitmq
+# RabbitMQ's user, which every service connects as. Its password is generated on the node, once,
+# and lives only in this Secret, on the data volume with the broker's own data.
+RABBITMQ_CREDENTIALS=rabbitmq-credentials
+RABBITMQ_USER=job-funnel
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
@@ -194,6 +200,37 @@ deploy_alloy() {
     --atomic --wait --timeout 5m --history-max 5
 }
 
+# Creates RabbitMQ's credentials the first time; afterwards they are left as they are, since the
+# broker creates its user only on its first start. The password goes through a file only this
+# script can read, never through the command line or the output.
+ensure_rabbitmq_credentials() {
+  if kubectl get secret "$RABBITMQ_CREDENTIALS" --namespace "$NAMESPACE" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "generating RabbitMQ's credentials"
+  local dir
+  dir=$(mktemp -d)
+  chmod 700 "$dir"
+  printf '%s' "$RABBITMQ_USER" >"$dir/RABBITMQ_DEFAULT_USER"
+  python3 -c 'import secrets, sys; open(sys.argv[1], "w").write(secrets.token_hex(24))' "$dir/RABBITMQ_DEFAULT_PASS"
+  kubectl create secret generic "$RABBITMQ_CREDENTIALS" --namespace "$NAMESPACE" --from-file="$dir" \
+    --dry-run=client --output yaml | apply
+  rm -rf "$dir"
+}
+
+# RabbitMQ, on its persistent volume. Unchanged, it is a no-op; changed, the one pod is replaced,
+# and the services' events wait in their outboxes for the minute it takes. Waits until it accepts
+# connections.
+deploy_rabbitmq() {
+  ensure_rabbitmq_credentials
+  log "deploying RabbitMQ"
+  helm upgrade --install "$RABBITMQ_RELEASE" "$DEPLOY_DIR/charts/$RABBITMQ_RELEASE" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$RABBITMQ_RELEASE.yaml" \
+    --set-string "credentials.checksum=$(kubectl get secret "$RABBITMQ_CREDENTIALS" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1)" \
+    --atomic --wait --timeout 10m --history-max 5
+}
+
 deploy_service() {
   sync_secrets "$RELEASE"
   log "deploying $RELEASE at $IMAGE_TAG"
@@ -218,5 +255,6 @@ deploy_platform
 kubectl create namespace "$NAMESPACE" --dry-run=client --output yaml | apply
 deploy_alloy
 deploy_sql_server
+deploy_rabbitmq
 deploy_service
 log "deployed $RELEASE at $IMAGE_TAG"

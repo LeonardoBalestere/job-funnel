@@ -34,3 +34,13 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].envFrom
           content: { secretRef: { name: funnel-api-parameters } }
+
+  - it: publishes to the cluster's RabbitMQ and sends its telemetry to Alloy
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: RabbitMq__Host, value: rabbitmq }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4317" }

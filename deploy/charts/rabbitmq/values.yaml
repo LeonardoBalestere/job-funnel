@@ -1,0 +1,34 @@
+# Defaults for every environment. Per-environment values live in deploy/environments/, and the
+# deployment sets the credentials' checksum.
+
+image:
+  # Funnel's service tests run against the same image (tests/funnel/JobFunnel.Funnel.ServiceTests).
+  repository: rabbitmq
+  tag: 4.4.2-alpine
+  pullPolicy: IfNotPresent
+
+# The budget of deploy/recovery.md: 512 MiB, requested in full. RabbitMQ is told the limit, since
+# it would otherwise size itself from the node's memory, and blocks publishers once it uses
+# memoryHighWatermark of it, well before the kernel would stop it.
+resources:
+  requests:
+    cpu: 50m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+memoryHighWatermark: 0.4
+
+storage:
+  # The storage class of the data volume. Empty: the cluster's default.
+  className: ""
+  # Durable queues, their messages and the definitions. The outbox, not the broker, is the
+  # permanent log (ADR 0007), so this holds only what is in flight.
+  size: 1Gi
+
+credentials:
+  # An existing Secret with RABBITMQ_DEFAULT_USER and RABBITMQ_DEFAULT_PASS: the user RabbitMQ
+  # creates on its first start, which every service connects as. The deployment generates it.
+  secretName: ""
+  # A digest of the Secret's contents, so a changed secret restarts the pod.
+  checksum: ""

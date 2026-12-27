@@ -44,11 +44,26 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
-          {{- with .Values.env }}
+          {{- if or .Values.env .Values.messaging.host }}
           env:
-            {{- range $name, $value := . }}
+            {{- range $name, $value := .Values.env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
+            {{- end }}
+            {{- with .Values.messaging.host }}
+            {{- $credentials := required "messaging.credentialsSecret is required with messaging.host" $.Values.messaging.credentialsSecret }}
+            - name: RabbitMq__Host
+              value: {{ . | quote }}
+            - name: RabbitMq__UserName
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $credentials }}
+                  key: RABBITMQ_DEFAULT_USER
+            - name: RabbitMq__Password
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $credentials }}
+                  key: RABBITMQ_DEFAULT_PASS
             {{- end }}
           {{- end }}
           {{- with .Values.secrets.name }}

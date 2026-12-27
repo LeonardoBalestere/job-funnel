@@ -23,7 +23,7 @@ The `Funnel API image and deployment` job of the [CI workflow](../.github/workfl
 2. The job exchanges its GitHub OIDC token for the deploy role ([`infra/base/deploy.tf`](../infra/base/deploy.tf)). The role trusts only this repository's `main` branch, and no AWS keys are stored anywhere.
 3. The image is pushed to `job-funnel/funnel-api` in ECR, tagged with the commit. Tags are immutable; a re-run finds the image already there and does not push it again.
 4. [`pipeline/deploy.sh`](./pipeline/deploy.sh) finds the node by its tag and sends it, through Systems Manager Run Command, a script that carries this commit's charts, values and [`node/deploy.sh`](./node/deploy.sh) inline. The cluster's API is never exposed.
-5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); Grafana Alloy is deployed once its Grafana Cloud parameters exist ([Observability](#observability)); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
+5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); Grafana Alloy is deployed once its Grafana Cloud parameters exist ([Observability](#observability)); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); RabbitMQ likewise, with credentials generated on the node the first time ([RabbitMQ](#rabbitmq)); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
 6. Before Helm touches the service's Deployment, a Job runs the new image with `migrate`: it applies the pending EF Core migrations and seeds the demonstration tenant, then exits. The API never migrates at start-up. If the migration fails, or the new pod does not become ready within ten minutes, Helm rolls back to the running release and the command fails; a failed migration Job is kept until the next deployment, for its logs.
 7. The pipeline prints the node's output and fails if the command failed. It then waits for `https://<api host>/health` to answer `Healthy` with a valid certificate, and checks that `http://` answers with a permanent redirect to it.
 
@@ -42,6 +42,21 @@ EXEC sys.sp_set_session_context @key = N'TenantId', @value = '<tenant id>', @rea
 ```
 
 A CronJob backs the `Funnel` database up to S3 every hour: a full backup a day and log backups in between. [`backups.md`](./backups.md) is the runbook: how the backups work, how to see that they do, and how to restore.
+
+## RabbitMQ
+
+RabbitMQ 4 runs as the `rabbitmq` StatefulSet in the `job-funnel` namespace, reachable inside the cluster as `rabbitmq:5672`, from [`charts/rabbitmq`](./charts/rabbitmq). Its data, the durable queues and their messages, is a `local-path` volume of 1 GiB on the node's data volume, like SQL Server's. It requests and is limited to 512 MiB, is told that limit (`total_memory_available_override_value`), and blocks publishers once it uses 40 % of it. There is no management UI; only AMQP and the Prometheus metrics on 15692 listen.
+
+Every service connects as one user, `job-funnel`, whose password the deployment generates on the node the first time and keeps in the `rabbitmq-credentials` Secret: it is in no parameter, and nobody needs to know it. RabbitMQ creates that user only on its first start, so the Secret is never regenerated while it exists. To read it on the node: `kubectl -n job-funnel get secret rabbitmq-credentials -o jsonpath='{.data.RABBITMQ_DEFAULT_PASS}' | base64 -d`. If the Secret is lost and the volume is not, delete the `data-rabbitmq-0` volume claim and the pod so both start anew; nothing is lost but messages in flight, which the outboxes publish again only if they were never confirmed.
+
+Funnel publishes every status change through its outbox (ADR 0005, ADR 0007):
+
+- A Transition writes an `OpportunityStatusChanged` row to `funnel.Outbox` in the same transaction ([`FunnelDbContext`](../src/funnel/JobFunnel.Funnel.Infrastructure/Persistence/FunnelDbContext.cs)), with the request's trace context.
+- A background publisher in the API ([`OutboxPublisher`](../src/funnel/JobFunnel.Funnel.Infrastructure/Messaging/OutboxPublisher.cs)) sends unpublished rows, oldest first, to the durable topic exchange `job-funnel.events` with routing key `funnel.opportunity-status-changed`, waits for each publisher confirm, and only then sets `PublishedAt`. Rows are never deleted. While the broker is down, rows wait and the publisher retries with a growing delay, up to 30 s.
+- A message is persistent, has the event's id as its message id, and carries `traceparent`, `tracestate` and `tenant-id` headers. Its publish span is a child of the request's, so the trace in Tempo goes from the request to the broker.
+- Delivery is at least once: consumers deduplicate by the event's id and order by the Opportunity's version.
+
+Row-level security covers the outbox too. A tenant's session sees and writes only its own events, and the publisher's session, bound to no tenant, can read and mark every tenant's events but nothing else (`TenantIsolation.AddOutbox`).
 
 ## Observability
 
@@ -126,10 +141,10 @@ Every merge to `main` then deploys. The first deployment takes longer: it instal
 
 ## Checks
 
-The `Helm charts and deployment scripts` job runs on every pull request, over the three charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts, of the recovery drill and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
+The `Helm charts and deployment scripts` job runs on every pull request, over the four charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts, of the recovery drill and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
 
 ```sh
-helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server
+helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server deploy/charts/rabbitmq
 ```
 
 ```sh
@@ -154,6 +169,7 @@ Dependabot does not track these; bump them by hand:
 | cert-manager | `CERT_MANAGER_VERSION` in [`node/deploy.sh`](./node/deploy.sh) |
 | Grafana Alloy | `ALLOY_CHART_VERSION` in [`node/deploy.sh`](./node/deploy.sh), which the CI workflow reads too; the chart's version fixes Alloy's |
 | SQL Server | `image.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml), and `SqlServerImage` in the Funnel service tests, which must run the same image |
+| RabbitMQ | `image.tag` in [`charts/rabbitmq/values.yaml`](./charts/rabbitmq/values.yaml), and the broker's `Image` in the Funnel service tests (`MessagingTests`), which must run the same image |
 | AWS CLI, for the backup upload | `backup.uploadImage.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml) |
 | helm-unittest, kubeconform | The `deployment-checks` job of the CI workflow |
 | ECR credential provider | `ecr_credential_provider` in [`infra/base/variables.tf`](../infra/base/variables.tf), with the SHA-256 published next to the binary |

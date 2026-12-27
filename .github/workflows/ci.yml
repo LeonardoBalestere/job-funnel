@@ -161,10 +161,11 @@ jobs:
           helm lint --strict charts/platform --values environments/single-node/platform.yaml
           helm lint --strict charts/sql-server --values environments/single-node/sql-server.yaml \
             --set backup.region=us-east-1
+          helm lint --strict charts/rabbitmq --values environments/single-node/rabbitmq.yaml
 
       - name: Test the charts
         working-directory: deploy
-        run: helm unittest charts/funnel-api charts/platform charts/sql-server
+        run: helm unittest charts/funnel-api charts/platform charts/sql-server charts/rabbitmq
 
       # Renders the single-node environment as it is deployed, for the schema check and Trivy.
       - name: Render the single-node environment
@@ -180,6 +181,9 @@ jobs:
           helm template sql-server charts/sql-server --namespace job-funnel \
             --values environments/single-node/sql-server.yaml --set secrets.checksum=test,backup.region=us-east-1 \
             >"$RUNNER_TEMP/rendered/sql-server.yaml"
+          helm template rabbitmq charts/rabbitmq --namespace job-funnel \
+            --values environments/single-node/rabbitmq.yaml --set credentials.checksum=test \
+            >"$RUNNER_TEMP/rendered/rabbitmq.yaml"
           helm template alloy alloy --namespace job-funnel \
             --repo https://grafana.github.io/helm-charts --version "$(sed -n 's/^ALLOY_CHART_VERSION=//p' node/deploy.sh)" \
             --values environments/single-node/alloy.yaml --set-string controller.podAnnotations.job-funnel/secrets-checksum=test \

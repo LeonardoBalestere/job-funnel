@@ -167,7 +167,7 @@ What phase 2 and later add has not been built, so these are not measurements but
 |---|---|---|
 | Three more .NET processes | 768 | 256 each, as the Funnel API, which uses 83 to 149 |
 | MongoDB | 1024 | With `storage.wiredTiger.engineConfig.cacheSizeGB` set to 0.5. By default the cache takes half of the memory above 1 GB that the container sees |
-| RabbitMQ | 512 | With its memory high watermark set from the limit |
+| RabbitMQ | 512 | Deployed with the outbox. Its memory high watermark is set from the limit, at 40 %; it used 92 MiB idle in a local run |
 | Redis | 256 | With `maxmemory` at 128 MB and an eviction policy |
 | Grafana Alloy | 192 | Deployed for observability. Its pipeline refuses data above 130 MiB and `GOMEMLIMIT` is 150 MiB; it used 44 MiB receiving Funnel's telemetry in a local run |
 | **Total** | **2752** | |

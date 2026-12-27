@@ -15,3 +15,8 @@ env:
   # Grafana Cloud. Until Alloy is deployed, they are dropped.
   OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
   OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=single-node,service.namespace=job-funnel
+
+messaging:
+  # The broker of this cluster (rabbitmq.yaml), with the credentials the deployment generates.
+  host: rabbitmq
+  credentialsSecret: rabbitmq-credentials

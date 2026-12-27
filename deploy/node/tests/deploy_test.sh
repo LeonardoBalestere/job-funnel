@@ -35,6 +35,7 @@ case "\$*" in
       esac
     done
     echo "kind: Secret" ;;
+  "get secret rabbitmq-credentials --namespace job-funnel") [ -z "\${RABBITMQ_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
   "get secret"*) echo '{"A":"Yg=="}' ;;
   apply*) cat >/dev/null ;;
 esac
@@ -103,8 +104,8 @@ check "a failed rollout is rolled back and waited for" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -F -- '--atomic' | grep -qF -- '--wait'"
 check "a changed secret restarts the pods" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -qE -- '--set-string secrets.checksum=[0-9a-f]{64}'"
-check "cert-manager, the issuer and SQL Server are deployed before the service" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server funnel-api '"
+check "cert-manager, the issuer, SQL Server and RabbitMQ are deployed before the service" \
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq funnel-api '"
 check "SQL Server's secrets are read from its own path" \
   calls_contain "$root" "aws ssm get-parameters-by-path --path /job-funnel/sql-server --with-decryption"
 check "SQL Server's password becomes a key of its own secret" \
@@ -114,6 +115,30 @@ check "SQL Server is deployed with this environment's values and waited for" \
 check "SQL Server's backups go to the bucket in the node's region" \
   bash -c "grep '^helm upgrade --install sql-server ' '$root/calls' | grep -qF -- '--set-string backup.region=us-east-1'"
 check "the SQL Server password is never passed on a command line" bash -c "! grep -q 'p4ssword' '$root/calls'"
+rm -rf "$root"
+
+# --- RabbitMQ ------------------------------------------------------------------------------------
+root=$(mktemp -d)
+make_stubs "$root"
+RABBITMQ_SECRET_MISSING=1 run_deploy "$root"
+status=$?
+check "a first deployment of RabbitMQ succeeds" test "$status" -eq 0
+check "RabbitMQ's credentials are generated when they do not exist" \
+  calls_contain "$root" "kubectl create secret generic rabbitmq-credentials --namespace job-funnel"
+check "its user is job-funnel" grep -qxF "RABBITMQ_DEFAULT_USER=job-funnel" "$root/secret"
+check "its password is long and random" grep -qE "^RABBITMQ_DEFAULT_PASS=[0-9a-f]{48}$" "$root/secret"
+check "the password is never passed on a command line" \
+  bash -c "! grep -qF \"\$(sed -n 's/^RABBITMQ_DEFAULT_PASS=//p' '$root/secret')\" '$root/calls'"
+check "RabbitMQ is deployed with this environment's values and waited for" \
+  bash -c "grep '^helm upgrade --install rabbitmq ' '$root/calls' | grep -F 'environments/single-node/rabbitmq.yaml' | grep -F -- '--atomic' | grep -qF -- '--wait'"
+check "a changed secret restarts RabbitMQ" \
+  bash -c "grep '^helm upgrade --install rabbitmq ' '$root/calls' | grep -qE -- '--set-string credentials.checksum=[0-9a-f]{64}'"
+rm -rf "$root"
+
+root=$(mktemp -d)
+make_stubs "$root"
+run_deploy "$root"
+check "existing RabbitMQ credentials are kept" bash -c "! grep -q 'create secret generic rabbitmq-credentials' '$root/calls'"
 rm -rf "$root"
 
 # --- Alloy, once Grafana Cloud's parameters are in the store ------------------------------------
@@ -130,7 +155,7 @@ run_deploy "$root"
 status=$?
 check "a deployment with Alloy succeeds" test "$status" -eq 0
 check "Alloy is deployed before SQL Server and the service" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform alloy sql-server funnel-api '"
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform alloy sql-server rabbitmq funnel-api '"
 check "Alloy is deployed from Grafana's chart at a fixed version, with this environment's values" \
   bash -c "grep '^helm upgrade --install alloy alloy ' '$root/calls' | grep -F -- '--repo https://grafana.github.io/helm-charts' | grep -F -- '--version 1.' | grep -qF 'environments/single-node/alloy.yaml'"
 check "Grafana Cloud's token becomes a key of Alloy's secret" grep -qxF "GRAFANA_CLOUD_API_TOKEN=glc_t0ken" "$root/secret"

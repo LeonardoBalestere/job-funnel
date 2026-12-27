@@ -1,0 +1,6 @@
+apiVersion: v2
+name: rabbitmq
+description: RabbitMQ, the broker every service publishes its domain events to and consumes them from
+type: application
+# The chart is versioned with the repository; the RabbitMQ image is pinned in values.yaml.
+version: 0.1.0

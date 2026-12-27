@@ -1,0 +1,20 @@
+# Headless: the name resolves straight to the one pod, as a StatefulSet's governing service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "rabbitmq.fullname" . }}
+  labels:
+    {{- include "rabbitmq.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "rabbitmq.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+      protocol: TCP
+    - name: prometheus
+      port: 15692
+      targetPort: prometheus
+      protocol: TCP

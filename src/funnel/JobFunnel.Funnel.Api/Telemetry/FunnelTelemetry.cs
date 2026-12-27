@@ -1,3 +1,4 @@
+using JobFunnel.Funnel.Infrastructure.Messaging;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -40,7 +41,8 @@ internal static class FunnelTelemetry
                     options.RecordException = true;
                 })
                 .AddHttpClientInstrumentation()
-                .AddSqlClientInstrumentation(options => options.RecordException = true))
+                .AddSqlClientInstrumentation(options => options.RecordException = true)
+                .AddSource(FunnelMessaging.ActivitySourceName))
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
