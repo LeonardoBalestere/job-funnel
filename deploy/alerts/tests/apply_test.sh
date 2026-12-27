@@ -76,8 +76,8 @@ contact=$(grep -n 'POST https://stack.grafana.net/api/v1/provisioning/contact-po
 check "the contact point e-mails the owner" \
   json '.type == "email" and .settings.addresses == "owner@example.com" and .uid == "job-funnel-owner"' "$root/body.$contact"
 body="$root/body.$(rule_group_body "$root")"
-check "the rule group holds the three rules" \
-  json '[.rules[].uid] == ["job-funnel-api-down", "job-funnel-backup-failed", "job-funnel-backup-stale"]' "$body"
+check "the rule group holds the four rules" \
+  json '[.rules[].uid] == ["job-funnel-api-down", "job-funnel-backup-failed", "job-funnel-backup-stale", "job-funnel-dead-letters"]' "$body"
 check "every rule notifies the owner's contact point, in the folder" \
   json 'all(.rules[]; .notification_settings.receiver == "Job Funnel owner" and .folderUID == "job-funnel" and .ruleGroup == "job-funnel")' "$body"
 check "every query runs on the stack's Prometheus" \

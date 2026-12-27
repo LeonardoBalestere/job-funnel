@@ -99,6 +99,9 @@ spec:
             - name: config
               mountPath: /etc/rabbitmq/conf.d/30-job-funnel.conf
               subPath: 30-job-funnel.conf
+            - name: config
+              mountPath: /etc/rabbitmq/enabled_plugins
+              subPath: enabled_plugins
             - name: tmp
               mountPath: /tmp
       volumes:

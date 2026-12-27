@@ -106,6 +106,41 @@
           }
         }
       ]
+    },
+    {
+      "uid": "job-funnel-dead-letters",
+      "title": "Messages were dead-lettered",
+      "condition": "C",
+      "for": "0s",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "labels": { "service": "messaging" },
+      "annotations": {
+        "summary": "{{ $labels.queue }} holds messages that were not processed",
+        "description": "A consuming service gave up on a message: it could not be read, it broke a domain rule, or it failed on every retry. The service's ERROR log line names the message and why. Inspect and re-drive it as deploy/README.md, RabbitMQ, says; the alert clears once the queue is empty."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "PROMETHEUS_UID",
+          "relativeTimeRange": { "from": 600, "to": 0 },
+          "model": {
+            "refId": "A",
+            "instant": true,
+            "expr": "max by (queue) (max_over_time(job_funnel_dead_letter_messages[5m]))"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "A",
+            "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+          }
+        }
+      ]
     }
   ]
 }

@@ -97,3 +97,18 @@ tests:
       - equal:
           path: spec.persistentVolumeClaimRetentionPolicy
           value: { whenDeleted: Retain, whenScaled: Retain }
+
+  - it: enables the shovel beside the Prometheus plugin, to re-drive dead letters
+    template: templates/configmap.yaml
+    asserts:
+      - equal:
+          path: data.enabled_plugins
+          value: |
+            [rabbitmq_prometheus,rabbitmq_shovel].
+
+  - it: mounts its plugins over the image's
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: config, mountPath: /etc/rabbitmq/enabled_plugins, subPath: enabled_plugins }

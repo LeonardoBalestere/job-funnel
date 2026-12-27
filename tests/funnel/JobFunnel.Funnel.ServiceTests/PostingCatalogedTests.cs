@@ -151,14 +151,17 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         (await ProcessedAsync(other, (string)cataloged["id"]!)).ShouldBe(0);
     }
 
-    [Fact]
-    public async Task An_unreadable_event_is_dead_lettered_and_does_not_block_the_next()
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task An_unreadable_event_is_dead_lettered_and_does_not_block_the_next(string unreadable)
     {
         var tenant = Opportunities.NewTenant();
         await ConsumingAsync();
         var before = await DeadLettersAsync();
 
-        await broker.PublishAsync(RoutingKey, "{ not json");
+        await broker.PublishAsync(RoutingKey, unreadable);
         await broker.PublishAsync(RoutingKey, Cataloged(tenant).ToJsonString());
 
         await ListWhenAsync(tenant, l => l.Count == 1);

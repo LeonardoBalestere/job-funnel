@@ -128,6 +128,8 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
 
         public RabbitMqContainer Container { get; }
 
+        public int Port => _port;
+
         public ValueTask InitializeAsync() => new(Container.StartAsync());
 
         /// <summary>
