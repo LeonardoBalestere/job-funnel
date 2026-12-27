@@ -1,6 +1,6 @@
 using System.Threading.RateLimiting;
 using JobFunnel.Funnel.Domain.Tenancy;
-using Microsoft.AspNetCore.HttpOverrides;
+using JobFunnel.Hosting;
 
 namespace JobFunnel.Funnel.Api.Tenancy;
 
@@ -16,15 +16,8 @@ internal static class DemonstrationRateLimit
         var permitLimit = section.GetValue("PermitLimit", 60);
         var window = section.GetValue("Window", TimeSpan.FromMinutes(1));
 
-        // The ingress controller is the one proxy in front of the API; the address it saw is the
-        // last one it appends to X-Forwarded-For.
-        services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            options.ForwardLimit = 1;
-            options.KnownIPNetworks.Clear();
-            options.KnownProxies.Clear();
-        });
+        // The partition is the visitor's address, as the ingress controller saw it.
+        services.AddIngressForwardedHeaders();
 
         services.AddRateLimiter(options =>
         {

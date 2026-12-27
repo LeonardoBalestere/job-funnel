@@ -23,6 +23,12 @@ tests:
             - path: /v1/postings
               pathType: Prefix
               backend: { service: { name: catalog-api, port: { name: http } } }
+            - path: /mcp
+              pathType: Prefix
+              backend: { service: { name: catalog-api, port: { name: http } } }
+            - path: /.well-known/oauth-protected-resource
+              pathType: Prefix
+              backend: { service: { name: catalog-api, port: { name: http } } }
 
   - it: uses the host's existing certificate without asking cert-manager for another
     set:

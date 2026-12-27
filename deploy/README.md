@@ -164,6 +164,19 @@ Catalog runs as two processes from the same projects (ADR 0002): `catalog-api`, 
 - The API's sign-in configuration is written by `infra/base` under `/job-funnel/catalog-api/`, the same values as Funnel's ([Secrets](#secrets)). Without it the API starts but refuses every token and every browser origin, so apply `infra/base` before the owner registers a posting.
 - After deploying, the pipeline checks that `https://<api host>/v1/postings` reaches Catalog: it answers 405 to a `GET`, where the Funnel API would answer 404.
 
+### The search agent's MCP server
+
+The search agent reaches Catalog at `https://<api host>/mcp`, an MCP server over Streamable HTTP, stateless (ADR 0004). Its two tools are `list_posting_ids`, the ids and aliases of every known posting, and `submit_postings`, which catalogs a batch of postings of origin `AutomatedSearch` or `EmailAlert`; each new posting becomes a New Opportunity through `PostingCataloged`, a known id or alias changes nothing, and a posting that breaks a rule is rejected with its reason while the rest of the batch goes on. A batch has at most `Ingestion__BatchLimit` postings (50) and a UTC day at most `Ingestion__DailyQuota` (500), counted in `catalog.ingestion_quota`; a refused batch is an error result, with nothing cataloged.
+
+Only the owner's tokens issued to the search agent's app client (`Ingestion__ClientId`, written by `infra/base`) with the scope `job-funnel/ingest` are accepted: the web app's token is answered 401, and a token without the scope or of anyone else 403. Without a token the answer is 401 with `WWW-Authenticate: Bearer resource_metadata="https://<api host>/.well-known/oauth-protected-resource/mcp"`, whose document names the user pool as the authorization server. Connecting it, once `infra/base` is applied and Catalog deployed:
+
+1. `terraform -chdir=infra/base output search_agent_connector` gives the client id.
+2. In Claude, Settings, Connectors, add a custom connector with the URL `https://<api host>/mcp`, and under the advanced settings enter that client id, with no secret.
+3. Connect it: Claude opens the user pool's sign-in page, where the owner signs in, and it returns to `https://claude.ai/api/mcp/auth_callback`.
+4. Ask Claude to call `list_posting_ids`. An answer, even an empty list, means phase 0's first question is answered yes ([roadmap](../docs/roadmap.md#phase-0-validation)).
+
+A refresh token lasts 30 days, so the owner connects it again at most monthly.
+
 ## Secrets
 
 Secrets live in Parameter Store, never in the repository or the pipeline. Each parameter under `/job-funnel/<release>/` becomes an environment variable of that release, named after the last part of the parameter's name. A double underscore stands for the `:` of a .NET configuration key:

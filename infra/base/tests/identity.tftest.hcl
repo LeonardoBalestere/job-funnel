@@ -111,3 +111,27 @@ run "the_personal_site_is_an_https_origin" {
 
   expect_failures = [var.personal_site_origin]
 }
+
+run "the_search_agent_gets_only_the_ingestion_scope" {
+  command = plan
+
+  assert {
+    condition     = aws_cognito_user_pool_client.search_agent.allowed_oauth_scopes == toset(["openid", "job-funnel/ingest"])
+    error_message = "The search agent's client may ask only for the ingestion scope."
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool_client.search_agent.allowed_oauth_flows == toset(["code"]) && !aws_cognito_user_pool_client.search_agent.generate_secret
+    error_message = "The connector signs in with the authorization code flow, as a public client."
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool_client.search_agent.callback_urls == toset(["https://claude.ai/api/mcp/auth_callback"])
+    error_message = "The connector returns to Claude's callback."
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.catalog_ingestion["Ingestion__Scope"].value == "job-funnel/ingest" && aws_ssm_parameter.catalog_ingestion["Ingestion__Scope"].name == "/job-funnel/catalog-api/Ingestion__Scope"
+    error_message = "Catalog must require the ingestion scope."
+  }
+}
