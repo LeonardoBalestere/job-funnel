@@ -54,7 +54,26 @@ internal sealed class JobPostingDocument
     /// </summary>
     public string? PublishedAt { get; set; }
 
-    public List<string> Terms { get; set; } = [];
+    /// <summary>
+    /// The posting's terms, each with its resolution; a posting stored before the Taxonomy had
+    /// bare strings here, which the index creation rewrites once.
+    /// </summary>
+    public List<PostingTermDocument> Terms { get; set; } = [];
+
+    /// <summary>
+    /// The Channel <see cref="Channel"/> resolves to; null while it is pending or empty.
+    /// </summary>
+    public string? ChannelId { get; set; }
+
+    /// <summary>
+    /// The Channel's canonical name once resolved, otherwise <see cref="Channel"/> as received.
+    /// </summary>
+    public string? ChannelName { get; set; }
+
+    /// <summary>
+    /// <see cref="Channel"/>'s spelling key, so a pending Channel's postings are found.
+    /// </summary>
+    public string? ChannelKey { get; set; }
 
     public DateTime CatalogedAt { get; set; }
 
@@ -63,6 +82,111 @@ internal sealed class JobPostingDocument
     /// before detection, until the index creation fills it in.
     /// </summary>
     public string? MatchKey { get; set; }
+}
+
+/// <summary>
+/// One of a posting's terms: its Spelling as received, the Spelling's key, its Requirement Level,
+/// and the Term it resolves to (null while pending) with the Term's name, or the Spelling while
+/// pending.
+/// </summary>
+[BsonSerializer(typeof(PostingTermDocumentSerializer))]
+internal sealed class PostingTermDocument
+{
+    public string Spelling { get; set; } = "";
+
+    public string Key { get; set; } = "";
+
+    [BsonRepresentation(BsonType.String)]
+    public Domain.Taxonomy.RequirementLevel Level { get; set; }
+
+    public string? TermId { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+/// <summary>
+/// A Term, in the <c>terms</c> collection. Its name and Spellings are kept as written and, as
+/// <see cref="Keys"/>, as their spelling keys, which are unique per tenant across all Terms.
+/// </summary>
+internal sealed class TermDocument
+{
+    [BsonId]
+    public string Id { get; set; } = "";
+
+    [BsonGuidRepresentation(GuidRepresentation.Standard)]
+    public Guid TenantId { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public string Category { get; set; } = "";
+
+    public List<string> Spellings { get; set; } = [];
+
+    public List<string> Keys { get; set; } = [];
+
+    [BsonRepresentation(BsonType.String)]
+    public Domain.Taxonomy.Coverage Coverage { get; set; } = Domain.Taxonomy.Coverage.Unconfirmed;
+
+    public string Evidence { get; set; } = "";
+
+    public DateTime UpdatedAt { get; set; }
+
+    public int Version { get; set; }
+}
+
+/// <summary>
+/// A Channel, in the <c>channels</c> collection, keyed as a Term is.
+/// </summary>
+internal sealed class ChannelDocument
+{
+    [BsonId]
+    public string Id { get; set; } = "";
+
+    [BsonGuidRepresentation(GuidRepresentation.Standard)]
+    public Guid TenantId { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<string> Aliases { get; set; } = [];
+
+    public List<string> Keys { get; set; } = [];
+}
+
+/// <summary>
+/// A Mapping Suggestion that holds something besides the postings carrying its raw value: the
+/// search agent's proposal or the owner's decision, in the <c>mapping_suggestions</c> collection.
+/// A pending raw value with neither has no document: the postings carrying it are its suggestion.
+/// </summary>
+internal sealed class MappingSuggestionDocument
+{
+    /// <summary>
+    /// The tenant, kind and key, as <c>&lt;tenant&gt;/&lt;kind&gt;/&lt;key&gt;</c>.
+    /// </summary>
+    [BsonId]
+    public string Id { get; set; } = "";
+
+    [BsonGuidRepresentation(GuidRepresentation.Standard)]
+    public Guid TenantId { get; set; }
+
+    [BsonRepresentation(BsonType.String)]
+    public Domain.Taxonomy.SuggestionKind Kind { get; set; }
+
+    public string Key { get; set; } = "";
+
+    public string RawValue { get; set; } = "";
+
+    public string? SuggestedTargetId { get; set; }
+
+    public string? SuggestedNewName { get; set; }
+
+    public DateTime? SuggestedAt { get; set; }
+
+    [BsonRepresentation(BsonType.String)]
+    public Domain.Taxonomy.SuggestionStatus Status { get; set; }
+
+    public DateTime? DecidedAt { get; set; }
+
+    public static string IdOf(Guid tenantId, Domain.Taxonomy.SuggestionKind kind, string key) => $"{tenantId}/{kind}/{key}";
 }
 
 /// <summary>

@@ -32,7 +32,7 @@ public class PostingRegistrationTests(CatalogService service)
         fitScore = origin == "Manual" ? (int?)null : 70,
         fitReason = origin == "Manual" ? null : "Fictitious",
         publishedAt = "2026-11-30",
-        terms = new[] { ".NET", "RabbitMQ" },
+        terms = new[] { new { spelling = ".NET", requirementLevel = (string?)"Required" }, new { spelling = "RabbitMQ", requirementLevel = (string?)"Mentioned" } },
     };
 
     private static string NewLink() => $"https://jobs.example/fictitious/{Guid.NewGuid():N}";
@@ -72,6 +72,39 @@ public class PostingRegistrationTests(CatalogService service)
         ((string?)body["publishedAt"]).ShouldBe("2026-11-30");
         body["terms"]!.AsArray().Select(t => (string?)t).ShouldBe([".NET", "RabbitMQ"]);
         body["occurredAt"].ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task The_web_apps_request_from_before_the_taxonomy_still_registers_a_posting()
+    {
+        // Exactly what the live front sends (funnel-api.ts registerPosting): terms as bare strings.
+        var tenant = Guid.NewGuid();
+        using var client = service.SignedInAs(tenant);
+        using var content = new StringContent(
+            $$"""{"title":"Backend Engineer","company":"Fictitious Ltd","url":"{{NewLink()}}","workMode":"Remote","origin":"Manual","location":null,"level":null,"international":false,"salaryText":null,"channel":null,"publishedAt":null,"terms":["C#","SQL Server"]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+
+        using var response = await client.PostAsync(Postings, content, Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync(Cancellation));
+        var postingId = (string)(await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["postingId"]!;
+        var (_, _, body) = await service.NextEventAsync(tenant, postingId);
+        body["terms"]!.AsArray().Select(t => (string?)t).ShouldBe(["C#", "SQL Server"]);
+    }
+
+    [Fact]
+    public async Task A_term_with_an_unknown_requirement_level_is_refused()
+    {
+        using var client = service.SignedInAs(Guid.NewGuid());
+        using var content = new StringContent(
+            $$"""{"title":"Backend Engineer","company":"Fictitious Ltd","url":"{{NewLink()}}","workMode":"Remote","origin":"Manual","terms":[{"spelling":"C#","requirementLevel":"Essential"}]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+
+        using var response = await client.PostAsync(Postings, content, Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
     [Fact]

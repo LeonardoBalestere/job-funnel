@@ -53,7 +53,7 @@ Each service's vocabulary is defined in its own `CONTEXT.md`; see the [context m
 
 | Event | Producer | Consumers | Carries |
 |---|---|---|---|
-| `PostingCataloged` | Catalog | Funnel, Dashboard | The full posting snapshot: title, company, link, channel, origin, work mode, level, fit assessment, canonical terms |
+| `PostingCataloged` | Catalog | Funnel, Dashboard | The full posting snapshot: title, company, link, channel, origin, work mode, level, fit assessment, terms (canonical once curated) and the known Terms with their ids and requirement levels |
 | `PostingRecataloged` | Catalog | Funnel, Dashboard | The same snapshot, after a taxonomy change or a duplicate merge |
 | `TaxonomyChanged` | Catalog | Dashboard | Term, category and coverage |
 | `OpportunityStatusChanged` | Funnel | Dashboard | Previous and new status, discard reason, date, actor, and whether earlier transitions were voided |

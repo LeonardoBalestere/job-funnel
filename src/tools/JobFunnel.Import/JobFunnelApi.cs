@@ -67,7 +67,8 @@ internal sealed class JobFunnelApi(HttpClient http)
                 posting.FitScore,
                 posting.FitReason,
                 posting.PublishedAt,
-                posting.Terms,
+                // The prototype did not tell required terms from the rest: each is only mentioned.
+                Terms = posting.Terms?.Select(spelling => new { Spelling = spelling, RequirementLevel = "Mentioned" }).ToList(),
             },
             Json,
             cancellationToken);

@@ -110,7 +110,7 @@ internal sealed record DuplicatePostingView(
         posting.Details.Location,
         posting.Details.WorkMode,
         posting.Details.Level,
-        posting.Details.Channel,
+        posting.Classification.ChannelName,
         posting.Details.Origin,
         posting.Details.PublishedAt,
         posting.CatalogedAt);

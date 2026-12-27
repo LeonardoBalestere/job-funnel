@@ -25,12 +25,16 @@ public static class EventMessages
 
     public const string PostingRecatalogedType = "PostingRecataloged";
 
+    public const string TaxonomyChangedType = "TaxonomyChanged";
+
     /// <summary>
     /// Routing keys are <c>&lt;producer&gt;.&lt;event&gt;</c>.
     /// </summary>
     public const string PostingCatalogedRoutingKey = "catalog.posting-cataloged";
 
     public const string PostingRecatalogedRoutingKey = "catalog.posting-recataloged";
+
+    public const string TaxonomyChangedRoutingKey = "catalog.taxonomy-changed";
 
     public static JsonSerializerOptions JsonOptions { get; } = new(JsonSerializerDefaults.Web)
     {
@@ -41,6 +45,7 @@ public static class EventMessages
     {
         PostingCatalogedType => PostingCatalogedRoutingKey,
         PostingRecatalogedType => PostingRecatalogedRoutingKey,
+        TaxonomyChangedType => TaxonomyChangedRoutingKey,
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Catalog publishes no such event."),
     };
 
@@ -50,12 +55,18 @@ public static class EventMessages
     internal static OutboxDocument ToOutboxDocument(PostingRecataloged recataloged) =>
         ToOutboxDocument(PostingRecatalogedType, recataloged.TenantId.Value, recataloged.OccurredAt, PostingCatalogedMessage.From(recataloged));
 
-    private static OutboxDocument ToOutboxDocument(string type, Guid tenantId, DateTimeOffset occurredAt, PostingCatalogedMessage message)
+    internal static OutboxDocument ToOutboxDocument(Domain.Taxonomy.TaxonomyChanged changed) =>
+        ToOutboxDocument(TaxonomyChangedType, changed.Id, changed.TenantId.Value, changed.OccurredAt, TaxonomyChangedMessage.From(changed));
+
+    private static OutboxDocument ToOutboxDocument(string type, Guid tenantId, DateTimeOffset occurredAt, PostingCatalogedMessage message) =>
+        ToOutboxDocument(type, message.Id, tenantId, occurredAt, message);
+
+    private static OutboxDocument ToOutboxDocument<T>(string type, Guid id, Guid tenantId, DateTimeOffset occurredAt, T message)
     {
         var activity = Activity.Current;
         return new OutboxDocument
         {
-            Id = message.Id,
+            Id = id,
             TenantId = tenantId,
             Type = type,
             Payload = JsonSerializer.Serialize(message, JsonOptions),
@@ -67,8 +78,35 @@ public static class EventMessages
 }
 
 /// <summary>
+/// The body of <c>TaxonomyChanged</c>: the Term as it now stands, and, for a Term merged into
+/// another, the Term it became part of.
+/// </summary>
+public sealed record TaxonomyChangedMessage(
+    Guid Id,
+    Guid TenantId,
+    DateTimeOffset OccurredAt,
+    string TermId,
+    int TermVersion,
+    string Name,
+    string Category,
+    Domain.Taxonomy.Coverage Coverage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MergedIntoTermId)
+{
+    internal static TaxonomyChangedMessage From(Domain.Taxonomy.TaxonomyChanged changed) => new(
+        changed.Id, changed.TenantId.Value, changed.OccurredAt, changed.TermId, changed.TermVersion, changed.Name, changed.Category, changed.Coverage, changed.MergedIntoTermId);
+}
+
+/// <summary>
+/// A posting's term that the Taxonomy knows: the Term's id and canonical name, and how much the
+/// posting asks for it.
+/// </summary>
+public sealed record ClassifiedTermMessage(string TermId, string Name, Domain.Taxonomy.RequirementLevel RequirementLevel);
+
+/// <summary>
 /// The body of <c>PostingCataloged</c> and of <c>PostingRecataloged</c>: the posting's whole
-/// snapshot; <c>PostingRecataloged</c> adds the posting's aliases.
+/// snapshot; <c>PostingRecataloged</c> adds the posting's aliases. <c>Channel</c> and
+/// <c>Terms</c> hold canonical names once the Taxonomy knows them and the names as received while
+/// they are pending; <c>ClassifiedTerms</c> holds only the known Terms, with their ids and levels.
 /// </summary>
 public sealed record PostingCatalogedMessage(
     Guid Id,
@@ -90,13 +128,15 @@ public sealed record PostingCatalogedMessage(
     string? FitReason,
     DateOnly? PublishedAt,
     IReadOnlyList<string> Terms,
+    string? ChannelId,
+    IReadOnlyList<ClassifiedTermMessage> ClassifiedTerms,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Aliases = null)
 {
     internal static PostingCatalogedMessage From(PostingCataloged cataloged) =>
-        From(cataloged.Id, cataloged.TenantId, cataloged.OccurredAt, cataloged.PostingId, cataloged.PostingVersion, cataloged.Link, cataloged.Posting, aliases: null);
+        From(cataloged.Id, cataloged.TenantId, cataloged.OccurredAt, cataloged.PostingId, cataloged.PostingVersion, cataloged.Link, cataloged.Posting, cataloged.Classification, aliases: null);
 
     internal static PostingCatalogedMessage From(PostingRecataloged recataloged) =>
-        From(recataloged.Id, recataloged.TenantId, recataloged.OccurredAt, recataloged.PostingId, recataloged.PostingVersion, recataloged.Link, recataloged.Posting, recataloged.Aliases);
+        From(recataloged.Id, recataloged.TenantId, recataloged.OccurredAt, recataloged.PostingId, recataloged.PostingVersion, recataloged.Link, recataloged.Posting, recataloged.Classification, recataloged.Aliases);
 
     private static PostingCatalogedMessage From(
         Guid id,
@@ -106,6 +146,7 @@ public sealed record PostingCatalogedMessage(
         int postingVersion,
         Uri link,
         JobPostingDetails posting,
+        PostingClassification classification,
         IReadOnlyList<string>? aliases)
     {
         return new(
@@ -122,12 +163,17 @@ public sealed record PostingCatalogedMessage(
             posting.Level,
             posting.International,
             posting.SalaryText,
-            posting.Channel,
+            classification.ChannelName,
             posting.Origin,
             posting.FitScore,
             posting.FitReason,
             posting.PublishedAt,
-            posting.Terms,
+            classification.TermNames,
+            classification.ChannelId,
+            [.. classification.Terms
+                .Where(term => !term.IsPending)
+                .Select(term => new ClassifiedTermMessage(term.TermId!, term.Name, term.Level))
+                .DistinctBy(term => term.TermId, StringComparer.Ordinal)],
             aliases);
     }
 }

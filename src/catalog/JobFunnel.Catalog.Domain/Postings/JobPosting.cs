@@ -1,3 +1,4 @@
+using JobFunnel.Catalog.Domain.Taxonomy;
 using JobFunnel.Catalog.Domain.Tenancy;
 
 namespace JobFunnel.Catalog.Domain.Postings;
@@ -21,24 +22,26 @@ public sealed class JobPosting
 
     private readonly List<string> _aliases;
 
-    private JobPosting(TenantId tenantId, NormalizedLink link, JobPostingDetails details, DateTimeOffset at)
+    private JobPosting(TenantId tenantId, NormalizedLink link, JobPostingDetails details, PostingClassification classification, DateTimeOffset at)
     {
         Id = link.PostingId;
         TenantId = tenantId;
         Link = new Uri(link.Value);
         Details = details;
+        Classification = classification;
         Version = 1;
         CatalogedAt = at;
         _aliases = [];
-        Cataloged = new PostingCataloged(Guid.CreateVersion7(at), tenantId, Id, Version, at, Link, details);
+        Cataloged = new PostingCataloged(Guid.CreateVersion7(at), tenantId, Id, Version, at, Link, details, classification);
     }
 
-    private JobPosting(TenantId tenantId, string id, IEnumerable<string> aliases, Uri link, JobPostingDetails details, int version, DateTimeOffset catalogedAt)
+    private JobPosting(TenantId tenantId, string id, IEnumerable<string> aliases, Uri link, JobPostingDetails details, PostingClassification classification, int version, DateTimeOffset catalogedAt)
     {
         Id = id;
         TenantId = tenantId;
         Link = link;
         Details = details;
+        Classification = classification;
         Version = version;
         CatalogedAt = catalogedAt;
         _aliases = [.. aliases];
@@ -65,6 +68,11 @@ public sealed class JobPosting
     public JobPostingDetails Details { get; }
 
     /// <summary>
+    /// The posting's terms and Channel as the Taxonomy resolved them.
+    /// </summary>
+    public PostingClassification Classification { get; private set; }
+
+    /// <summary>
     /// Incremented on every change; carried by events, so a consumer keeps only the newest.
     /// </summary>
     public int Version { get; private set; }
@@ -85,8 +93,8 @@ public sealed class JobPosting
     /// <summary>
     /// A stored posting, as the persistence layer loads it.
     /// </summary>
-    public static JobPosting Restore(TenantId tenantId, string id, IEnumerable<string> aliases, Uri link, JobPostingDetails details, int version, DateTimeOffset catalogedAt) =>
-        new(tenantId, id, aliases, link, details, version, catalogedAt);
+    public static JobPosting Restore(TenantId tenantId, string id, IEnumerable<string> aliases, Uri link, JobPostingDetails details, PostingClassification classification, int version, DateTimeOffset catalogedAt) =>
+        new(tenantId, id, aliases, link, details, classification, version, catalogedAt);
 
     /// <summary>
     /// Merges <paramref name="duplicate"/> into this posting (Catalog rule 4): its id and aliases
@@ -111,16 +119,36 @@ public sealed class JobPosting
         }
 
         Version++;
-        return new PostingRecataloged(Guid.CreateVersion7(at), TenantId, Id, Version, at, Link, Details, [.. _aliases]);
+        return new PostingRecataloged(Guid.CreateVersion7(at), TenantId, Id, Version, at, Link, Details, Classification, [.. _aliases]);
     }
 
     /// <summary>
-    /// Catalogs a Job Posting found at <paramref name="link"/>.
+    /// Re-derives the posting's terms and Channel after the Taxonomy changed (Recataloging): with
+    /// what the Taxonomy now knows (<paramref name="matches"/>), the next version is announced with
+    /// <c>PostingRecataloged</c>; null, with nothing changed, when the posting resolves as before.
+    /// </summary>
+    public PostingRecataloged? Recatalog(TaxonomyMatches matches, DateTimeOffset at)
+    {
+        var classification = PostingClassification.Of(Details, matches);
+        if (classification.IsSameAs(Classification))
+        {
+            return null;
+        }
+
+        Classification = classification;
+        Version++;
+        return new PostingRecataloged(Guid.CreateVersion7(at), TenantId, Id, Version, at, Link, Details, Classification, [.. _aliases]);
+    }
+
+    /// <summary>
+    /// Catalogs a Job Posting found at <paramref name="link"/>, resolving its terms and Channel
+    /// with what the Taxonomy knows of them (<paramref name="matches"/>).
     /// </summary>
     /// <exception cref="DomainRuleException">The posting breaks one of Catalog's rules.</exception>
-    public static JobPosting Catalog(TenantId tenantId, Uri link, JobPostingDetails details, DateTimeOffset at)
+    public static JobPosting Catalog(TenantId tenantId, Uri link, JobPostingDetails details, TaxonomyMatches matches, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(details);
+        ArgumentNullException.ThrowIfNull(matches);
         if (!NormalizedLink.TryOf(link, out var normalized))
         {
             throw new DomainRuleException("A posting's link is an absolute http or https link.");
@@ -132,7 +160,7 @@ public sealed class JobPosting
         }
 
         details.Check();
-        return new JobPosting(tenantId, normalized, details, at);
+        return new JobPosting(tenantId, normalized, details, PostingClassification.Of(details, matches), at);
     }
 }
 
@@ -169,9 +197,9 @@ public sealed record JobPostingDetails
     public DateOnly? PublishedAt { get; init; }
 
     /// <summary>
-    /// The canonical names of the posting's Terms.
+    /// The posting's terms as it states them, each Spelling once.
     /// </summary>
-    public IReadOnlyList<string> Terms { get; init; } = [];
+    public IReadOnlyList<PostingTerm> Terms { get; init; } = [];
 
     internal void Check()
     {
@@ -207,9 +235,19 @@ public sealed record JobPostingDetails
             throw new DomainRuleException("A fit assessment has both a score and its reason.");
         }
 
-        if (Terms.Count > JobPosting.MaxTerms || Terms.Any(term => string.IsNullOrWhiteSpace(term) || term.Length > JobPosting.MaxTermLength))
+        if (Terms.Count > JobPosting.MaxTerms || Terms.Any(term => term is null || string.IsNullOrWhiteSpace(term.Spelling) || term.Spelling.Length > JobPosting.MaxTermLength))
         {
             throw new DomainRuleException($"A posting has at most {JobPosting.MaxTerms} terms, each of 1 to {JobPosting.MaxTermLength} characters.");
+        }
+
+        if (Terms.Any(term => !Enum.IsDefined(term.Level)))
+        {
+            throw new DomainRuleException("A term's requirement level is Required, NiceToHave or Mentioned.");
+        }
+
+        if (Terms.Select(term => Spelling.KeyOf(term.Spelling)).Distinct(StringComparer.Ordinal).Count() != Terms.Count)
+        {
+            throw new DomainRuleException("A posting states each term once.");
         }
     }
 
@@ -237,7 +275,8 @@ public sealed record PostingCataloged(
     int PostingVersion,
     DateTimeOffset OccurredAt,
     Uri Link,
-    JobPostingDetails Posting);
+    JobPostingDetails Posting,
+    PostingClassification Classification);
 
 /// <summary>
 /// A Job Posting changed, after a duplicate merge or a taxonomy change: its whole snapshot again,
@@ -251,4 +290,5 @@ public sealed record PostingRecataloged(
     DateTimeOffset OccurredAt,
     Uri Link,
     JobPostingDetails Posting,
+    PostingClassification Classification,
     IReadOnlyList<string> Aliases);

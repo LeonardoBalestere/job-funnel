@@ -2,10 +2,12 @@ using System.Text.Json.Serialization;
 using JobFunnel.Catalog.Api.Duplicates;
 using JobFunnel.Catalog.Api.Ingestion;
 using JobFunnel.Catalog.Api.Postings;
+using JobFunnel.Catalog.Api.Taxonomy;
 using JobFunnel.Catalog.Api.Tenancy;
 using JobFunnel.Catalog.Application.Duplicates;
 using JobFunnel.Catalog.Application.Ingestion;
 using JobFunnel.Catalog.Application.Postings;
+using JobFunnel.Catalog.Application.Taxonomy;
 using JobFunnel.Catalog.Application.Tenancy;
 using JobFunnel.Catalog.Infrastructure;
 using JobFunnel.Catalog.Infrastructure.Health;
@@ -48,6 +50,8 @@ builder.Services.AddScoped<ListDuplicateCandidatesHandler>();
 builder.Services.AddScoped<DecideDuplicateCandidateHandler>();
 builder.Services.AddSingleton(builder.Configuration.GetSection(IngestionOptions.Section).Get<IngestionOptions>() ?? new IngestionOptions());
 builder.Services.AddScoped<SubmitPostingsHandler>();
+builder.Services.AddScoped<SuggestMappingsHandler>();
+builder.Services.AddScoped<CurationHandler>();
 builder.Services.AddMcpServer(options => options.ServerInfo = new() { Name = "job-funnel-catalog", Version = "1" })
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<IngestionTools>(IngestionJson.Options);
@@ -55,10 +59,11 @@ builder.Services.AddCatalogHealthChecks();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    options.SerializerOptions.Converters.Add(new SubmittedTermConverter());
     options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
 });
 builder.Services.AddProblemDetails();
-builder.Services.AddOpenApi("v1", options => options.AddDocumentTransformer((document, _, _) =>
+builder.Services.AddOpenApi("v1", options => options.AddSchemaTransformer(SubmittedTermConverter.DescribeAsync).AddDocumentTransformer((document, _, _) =>
 {
     document.Info.Title = "Job Funnel: Catalog API";
     document.Info.Version = "v1";
@@ -85,7 +90,7 @@ app.UseWhen(
 
 app.MapCatalogHealthChecks();
 app.MapOpenApi();
-app.MapGroup("/v1").MapPostingEndpoints().MapDuplicateCandidateEndpoints();
+app.MapGroup("/v1").MapPostingEndpoints().MapDuplicateCandidateEndpoints().MapTaxonomyEndpoints();
 app.MapMcp(IngestionJson.Path).RequireAuthorization(IngestionSignIn.Policy);
 
 await app.RunAsync();
