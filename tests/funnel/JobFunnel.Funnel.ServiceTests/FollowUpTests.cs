@@ -95,6 +95,8 @@ public class FollowUpTests(FunnelService service)
         var corrected = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity.Id.ToString(), "Applied");
 
         ((string?)corrected["status"]).ShouldBe("Applied");
+        DateOf(corrected["followUpDueAt"]).ShouldBe(Opportunities.Found.AddDays(8));
+        ((bool?)corrected["followUpDue"]).ShouldBe(true);
         var item = await FunnelApi.FindAsync(client, opportunity.Id.ToString());
         DateOf(item["followUpDueAt"]).ShouldBe(Opportunities.Found.AddDays(8));
         ((bool?)item["followUpDue"]).ShouldBe(true);
@@ -108,8 +110,10 @@ public class FollowUpTests(FunnelService service)
         await service.ArrangeAsync(tenant, opportunity);
         using var client = service.SignedInAs(tenant);
 
-        await FunnelApi.ChangeStatusOrFailAsync(client, opportunity.Id.ToString(), "Interview");
+        var changed = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity.Id.ToString(), "Interview");
 
+        ((bool?)changed["followUpDue"]).ShouldBe(false);
+        DateOf(changed["followUpDueAt"]).ShouldBe(DateOf(changed["statusEnteredAt"]).AddDays(7));
         var item = await FunnelApi.FindAsync(client, opportunity.Id.ToString());
         ((bool?)item["followUpDue"]).ShouldBe(false);
         DateOf(item["followUpDueAt"]).ShouldBe(DateOf(item["statusEnteredAt"]).AddDays(7));
