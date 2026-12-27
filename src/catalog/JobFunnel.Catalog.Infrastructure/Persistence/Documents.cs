@@ -246,6 +246,9 @@ internal sealed class OutboxDocument
     /// When the broker confirmed the event; null until then.
     /// </summary>
     public DateTime? PublishedAt { get; set; }
+
+    internal JobFunnel.Messaging.OutboxEvent ToEvent() => new(
+        Id, TenantId, Type, Payload, new DateTimeOffset(DateTime.SpecifyKind(OccurredAt, DateTimeKind.Utc)), TraceParent, TraceState);
 }
 
 /// <summary>

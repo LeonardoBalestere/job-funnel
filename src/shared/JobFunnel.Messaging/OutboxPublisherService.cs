@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -136,35 +135,13 @@ public abstract partial class OutboxPublisherService(IOptions<RabbitMqOptions> o
         activity?.SetTag("messaging.rabbitmq.destination.routing_key", routingKey);
         activity?.SetTag("messaging.message.id", pending.Id.ToString());
 
-        var headers = new Dictionary<string, object?> { [MessageNames.TenantHeader] = pending.TenantId.ToString() };
-        var traceParent = activity?.Id ?? pending.TraceParent;
-        if (traceParent is not null)
-        {
-            headers[MessageNames.TraceParentHeader] = traceParent;
-            var traceState = activity is null ? pending.TraceState : activity.TraceStateString;
-            if (!string.IsNullOrEmpty(traceState))
-            {
-                headers[MessageNames.TraceStateHeader] = traceState;
-            }
-        }
-
-        var properties = new BasicProperties
-        {
-            MessageId = pending.Id.ToString(),
-            Type = pending.Type,
-            ContentType = "application/json",
-            ContentEncoding = "utf-8",
-            DeliveryMode = DeliveryModes.Persistent,
-            Timestamp = new AmqpTimestamp(pending.OccurredAt.ToUnixTimeSeconds()),
-            AppId = ServiceName,
-            Headers = headers,
-        };
+        var properties = OutboxMessages.PropertiesOf(pending, ServiceName, activity);
         await channel.BasicPublishAsync(
             MessageNames.Exchange,
             routingKey,
             mandatory: false,
             properties,
-            Encoding.UTF8.GetBytes(pending.Payload),
+            OutboxMessages.BodyOf(pending),
             cancellationToken);
     }
 

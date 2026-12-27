@@ -223,6 +223,12 @@ public sealed class CatalogService : IAsyncLifetime
         return false;
     }
 
+    /// <summary>
+    /// A channel of its own on the test broker, for a test that reads a queue directly.
+    /// </summary>
+    public Task<IChannel> OpenChannelAsync() =>
+        (_broker ?? throw new InvalidOperationException("The service has not started.")).CreateChannelAsync(cancellationToken: Cancellation);
+
     public async ValueTask DisposeAsync()
     {
         if (_factory is not null)

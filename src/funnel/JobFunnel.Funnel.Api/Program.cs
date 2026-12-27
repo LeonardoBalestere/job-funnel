@@ -70,6 +70,14 @@ if (args is ["migrate", ..])
     return;
 }
 
+// `replay-outbox` re-publishes the whole outbox to Dashboard's replay queue and exits; the owner runs
+// it once, in the running pod, to build the first Timelines (deploy/README.md).
+if (args is ["replay-outbox", ..])
+{
+    await app.Services.GetRequiredService<FunnelOutboxReplay>().ReplayAsync(app.Lifetime.ApplicationStopping);
+    return;
+}
+
 app.UseForwardedHeaders();
 app.UseSerilogRequestLogging(options => options.Logger = app.Services.GetRequiredService<Serilog.ILogger>());
 app.UseCors();
