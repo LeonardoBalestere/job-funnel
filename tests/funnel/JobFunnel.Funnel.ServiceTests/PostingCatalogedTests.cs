@@ -164,8 +164,9 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         await broker.PublishAsync(RoutingKey, unreadable);
         await broker.PublishAsync(RoutingKey, Cataloged(tenant).ToJsonString());
 
-        await ListWhenAsync(tenant, l => l.Count == 1);
+        var listed = await ListWhenAsync(tenant, l => l.Count == 1);
         await WaitUntilAsync(async () => await DeadLettersAsync() == before + 1);
+        listed.Single()!["status"]!.GetValue<string>().ShouldBe("New");
     }
 
     [Fact]
