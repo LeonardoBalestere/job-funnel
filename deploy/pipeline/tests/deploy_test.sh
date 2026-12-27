@@ -47,7 +47,12 @@ esac
 STUB
   cat >"$root/node-bin/kubectl" <<'STUB'
 #!/bin/bash
-case "$*" in "create secret"*) echo "kind: Secret" ;; "get secret"*) echo '{}' ;; apply*) cat >/dev/null ;; esac
+case "$*" in
+  "create secret"*) echo "kind: Secret" ;;
+  "get secret"*"--output jsonpath="*) printf 'ab12' | base64 ;;
+  "get secret"*) echo '{}' ;;
+  apply* | "exec --stdin"*) cat >/dev/null ;;
+esac
 STUB
   cat >"$root/node-bin/helm" <<STUB
 #!/bin/bash
@@ -96,6 +101,8 @@ check "with the charts and values sent with it" \
 check "the node's output is printed in the pipeline" grep -qF "deployed funnel-api at 0123abc" "$root/output"
 check "the command has an execution timeout" test "$(jq -r '.executionTimeout[0]' "$root/parameters.json")" = 2400
 check "the bundle leaves the tests behind" bash -c "! grep -q deploy_test '$root/command.sh'"
+check "the bundle leaves other services' charts behind" \
+  bash -c "sed -n '/^BUNDLE\$/q;p' '$root/command.sh' | tail -n 1 | base64 -d | tar -tzf - | grep -q '^charts/funnel-api/' && ! sed -n '/^BUNDLE\$/q;p' '$root/command.sh' | tail -n 1 | base64 -d | tar -tzf - | grep -q '^charts/catalog-api/'"
 rm -rf "$root"
 
 # --- A deployment that fails on the node --------------------------------------------------------

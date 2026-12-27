@@ -42,7 +42,11 @@ find_node() {
 # hands the rest, written for bash, to bash.
 build_command() {
   local bundle
-  bundle=$(tar -czf - -C "$DEPLOY_DIR" --exclude=tests charts environments node | base64 -w0)
+  # Only what node/deploy.sh deploys: the charts every release shares and this release's own, and
+  # this environment's values. Run Command's limit would not hold every service's chart.
+  bundle=$(tar -czf - -C "$DEPLOY_DIR" --exclude=tests \
+    charts/platform charts/sql-server charts/rabbitmq charts/mongodb "charts/$RELEASE" \
+    "environments/$ENVIRONMENT" node | base64 -w0)
   echo "exec bash -c \"\$(cat <<'DEPLOY'"
   cat <<COMMAND
 set -euo pipefail
