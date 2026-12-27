@@ -30,7 +30,7 @@ December 2026 (check the current ones before relying on this):
 | EBS: two 20 GiB node disks and 13 GiB of data volumes, gp3 | under 0.01 |
 
 The KMS key for Kubernetes Secrets costs USD 1 a month, prorated while it exists, and nothing once
-scheduled for deletion. The control plane's logs are kept 7 days. A two-hour demonstration costs
+scheduled for deletion. The control plane's logs are kept 30 days, and deleted with the cluster. A two-hour demonstration costs
 under one dollar; a cluster forgotten for a month, about USD 220.
 
 ## One-time setup

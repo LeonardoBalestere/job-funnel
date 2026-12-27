@@ -63,10 +63,10 @@ resource "aws_eks_cluster" "main" {
   depends_on = [aws_iam_role_policy_attachment.cluster, aws_cloudwatch_log_group.cluster]
 }
 
-# The control plane's logs, kept a week and deleted with the cluster.
+# The control plane's logs, kept 30 days as infra/base's are, and deleted with the cluster.
 resource "aws_cloudwatch_log_group" "cluster" {
   name              = "/aws/eks/${var.name}/cluster"
-  retention_in_days = 7
+  retention_in_days = 30
 }
 
 resource "aws_iam_role" "node" {
