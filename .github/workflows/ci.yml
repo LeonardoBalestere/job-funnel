@@ -127,9 +127,13 @@ jobs:
       - name: Build
         run: dotnet build --no-restore --configuration Release
 
+      # One test assembly at a time: each starts its own SQL Server, MongoDB, RabbitMQ and Redis
+      # containers, and with coverage on, starting them all at once has crashed SQL Server and left
+      # MongoDB unable to bind its port on the runner.
       - name: Test with coverage
         run: >
           dotnet test --no-build --configuration Release
+          --max-parallel-test-modules 1
           --results-directory TestResults/coverage
           --coverlet
           --coverlet-output-format opencover
