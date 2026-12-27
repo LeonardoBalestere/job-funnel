@@ -17,7 +17,13 @@
     <Project Path="src/shared/JobFunnel.Hosting/JobFunnel.Hosting.csproj" />
     <Project Path="src/shared/JobFunnel.Messaging/JobFunnel.Messaging.csproj" />
   </Folder>
+  <Folder Name="/src/tools/">
+    <Project Path="src/tools/JobFunnel.Import/JobFunnel.Import.csproj" />
+  </Folder>
   <Folder Name="/tests/" />
+  <Folder Name="/tests/tools/">
+    <Project Path="tests/tools/JobFunnel.Import.UnitTests/JobFunnel.Import.UnitTests.csproj" />
+  </Folder>
   <Folder Name="/tests/catalog/">
     <Project Path="tests/catalog/JobFunnel.Catalog.ArchitectureTests/JobFunnel.Catalog.ArchitectureTests.csproj" />
     <Project Path="tests/catalog/JobFunnel.Catalog.ServiceTests/JobFunnel.Catalog.ServiceTests.csproj" />

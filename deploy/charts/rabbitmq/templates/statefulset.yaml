@@ -39,8 +39,35 @@ spec:
         runAsUser: 100
         runAsGroup: 101
         fsGroup: 101
+        # Only when the volume's root is not yet the group's, that is on the first start: on every
+        # start the kubelet would otherwise give the group access to every file, the Erlang cookie
+        # included, which the broker then refuses to start with.
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        # The broker writes its Erlang cookie readable by its owner only, and refuses one its group
+        # can read. A volume whose cookie the kubelet has already opened to the group (before
+        # fsGroupChangePolicy above) is put back.
+        - name: cookie
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [sh, -c, 'if [ -f /var/lib/rabbitmq/.erlang.cookie ]; then chmod 0400 /var/lib/rabbitmq/.erlang.cookie; fi']
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
       containers:
         - name: rabbitmq
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -57,6 +84,10 @@ spec:
             # replaced, whatever the pod's host name.
             - name: RABBITMQ_NODENAME
               value: rabbit@localhost
+            # From the ConfigMap's directory rather than a file mounted on its own, which a pod
+            # cannot start with once a rollback has removed the file from the ConfigMap.
+            - name: RABBITMQ_ENABLED_PLUGINS_FILE
+              value: /etc/rabbitmq/job-funnel/enabled_plugins
             - name: RABBITMQ_DEFAULT_USER
               valueFrom:
                 secretKeyRef:
@@ -100,8 +131,8 @@ spec:
               mountPath: /etc/rabbitmq/conf.d/30-job-funnel.conf
               subPath: 30-job-funnel.conf
             - name: config
-              mountPath: /etc/rabbitmq/enabled_plugins
-              subPath: enabled_plugins
+              mountPath: /etc/rabbitmq/job-funnel
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:

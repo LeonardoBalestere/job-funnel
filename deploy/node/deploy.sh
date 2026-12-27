@@ -226,6 +226,11 @@ ensure_rabbitmq_credentials() {
 # RabbitMQ, on its persistent volume. Unchanged, it is a no-op; changed, the one pod is replaced,
 # and the services' events wait in their outboxes for the minute it takes. Waits until it accepts
 # connections.
+#
+# Not --atomic, and not Helm's --wait: a StatefulSet does not replace a pod that is not ready,
+# whether to apply an upgrade or a rollback, so either would wait on a broken pod until it timed
+# out. A pod that is not ready is deleted instead, so that it starts from the current template on
+# the same volume; a failed upgrade is rolled back the same way.
 deploy_rabbitmq() {
   ensure_rabbitmq_credentials
   log "deploying RabbitMQ"
@@ -233,7 +238,28 @@ deploy_rabbitmq() {
     --namespace "$NAMESPACE" \
     --values "$VALUES_DIR/$RABBITMQ_RELEASE.yaml" \
     --set-string "credentials.checksum=$(kubectl get secret "$RABBITMQ_CREDENTIALS" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1)" \
-    --atomic --wait --timeout 10m --history-max 5
+    --history-max 5
+  if wait_for_rabbitmq; then
+    return 0
+  fi
+
+  log "RabbitMQ did not become ready; its pod's last logs, then the rollback"
+  kubectl logs "$RABBITMQ_RELEASE-0" --namespace "$NAMESPACE" --container rabbitmq --tail 40 || true
+  if [ "$(helm history "$RABBITMQ_RELEASE" --namespace "$NAMESPACE" --max 2 | tail -n +2 | wc -l)" -lt 2 ]; then
+    log "RabbitMQ's first release failed; nothing to roll back to"
+    return 1
+  fi
+  helm rollback "$RABBITMQ_RELEASE" --namespace "$NAMESPACE" --history-max 5
+  wait_for_rabbitmq || true
+  return 1
+}
+
+# Replaces RabbitMQ's pod if it is not ready, then waits for the StatefulSet's rollout.
+wait_for_rabbitmq() {
+  if [ "$(kubectl get pod "$RABBITMQ_RELEASE-0" --namespace "$NAMESPACE" --output jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null)" != true ]; then
+    kubectl delete pod "$RABBITMQ_RELEASE-0" --namespace "$NAMESPACE" --ignore-not-found --wait=false
+  fi
+  kubectl rollout status "statefulset/$RABBITMQ_RELEASE" --namespace "$NAMESPACE" --timeout 6m
 }
 
 # Creates MongoDB's credentials the first time; afterwards they are left as they are, since MongoDB

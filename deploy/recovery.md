@@ -175,3 +175,26 @@ What phase 2 and later add has not been built, so these are not measurements but
 That leaves **472 MiB** in the worst case, with every pod at its limit at the same moment, and about 200 while a second pod of one of the new services runs during its rollout. Each pod added also costs the node itself a few tens of MiB, in `k3s-server` and a `containerd` shim, which this margin has to cover. Against what the pods use today rather than their limits, the same additions leave about 2850 MiB.
 
 **Phase 2 fits in 8 GB**, provided each new data store gets a memory limit and its own cache is capped below it, as the table says. The worst case is tight, so the limits above are a budget to keep, not a starting point to raise. Neither fallback of [`docs/roadmap.md`](../docs/roadmap.md), a larger instance or MongoDB on a managed free tier, is needed now. Measure again when the first of them is deployed.
+
+### Memory with phase 2's services
+
+On 2026-12-27, after Catalog's API and worker, MongoDB and RabbitMQ were deployed (PRs 56 and 57), `recovery.sh measure --for 120` took 25 samples while a rollout of `catalog-api`, `catalog-worker` and `funnel-api` ran. In MiB:
+
+| | During a rollout, 120 s |
+|---|---|
+| Node: used, lowest to highest | 2663 to 2820 |
+| Node: least left | 4956 |
+| All pods | 1250 to 1334 |
+| `sql-server-0` (limit 2048) | 667 |
+| `mongodb-0` (limit 1024) | 146 |
+| `traefik` | 107 |
+| `funnel-api` (limit 256) | 99 |
+| `rabbitmq-0` (limit 512) | 89 |
+| `catalog-worker` (limit 256) | 87 |
+| `catalog-api` (limit 256) | 62 |
+
+The largest processes by resident memory were `k3s-server` with 968 MiB, `sqlservr` with 894, `dotnet` with 462 and `mongod` with 208. Every pod was running with no restart and no OOM kill; `sql-server-0`'s last restart was days before.
+
+The new services and stores add about 490 MiB at the peak of a rollout, 2820 against 2331, close to the 2850 MiB left against use that the budget above expected. The node never had less than **4956 MiB left, 64 % of its memory**, and the budget's limits hold. Grafana Alloy and Redis are not deployed yet. Measure again once they are.
+
+From Windows, in Git Bash, the script needs `AWS_REGION`, `API_HOSTNAME`, and a `TMPDIR` that Windows can see.

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The owner's one-off import of the postings tracked before this system existed (#52). -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\catalog\JobFunnel.Catalog.Domain\JobFunnel.Catalog.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="JobFunnel.Import.UnitTests" />
+  </ItemGroup>
+
+</Project>

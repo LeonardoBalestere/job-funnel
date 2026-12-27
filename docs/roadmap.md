@@ -32,7 +32,7 @@ Outcome: a usable funnel with postings added by hand.
 - The Catalog service on MongoDB, with the MCP server and duplicate detection.
 - RabbitMQ, the outbox and idempotent consumers.
 - Funnel creates opportunities from `PostingCataloged`; the provisional endpoint is removed and manual entry goes through Catalog.
-- Import of the postings tracked before this system existed, through `submit_postings`, assigning a channel, an origin and, for discarded ones, a discard reason.
+- Import of the postings tracked before this system existed, by an owner-run tool (`src/tools/JobFunnel.Import`) rather than the MCP server, whose tools cannot change opportunities: it registers each posting in Catalog with a channel and an origin, then brings its opportunity to the prototype's status through a transition, with its notes and, for discarded ones, a discard reason. It has a dry run, and running it again changes nothing.
 - The search agent is pointed at the MCP server after a week of running in parallel with the previous storage.
 
 Outcome: the daily search writes to this system.
