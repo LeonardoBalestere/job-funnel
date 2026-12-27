@@ -15,7 +15,8 @@ namespace JobFunnel.Funnel.ServiceTests;
 /// Funnel publishes <c>OpportunityStatusChanged</c> for every Transition through its outbox, to the
 /// domain events exchange, as a consumer bound to it sees it (ADR 0005, ADR 0007).
 /// </summary>
-public sealed class MessagingTests(FunnelService service, MessagingTests.Broker broker) : IClassFixture<MessagingTests.Broker>
+[Collection(SharedBroker.Name)]
+public sealed class MessagingTests(FunnelService service, MessagingTests.Broker broker)
 {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -160,6 +161,79 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
             return new Consumer(connection, channel, Queue);
         }
 
+        /// <summary>
+        /// Publishes <paramref name="body"/> to the domain events exchange as another service
+        /// would, persistent and with its headers.
+        /// </summary>
+        public async Task PublishAsync(string routingKey, string body, IDictionary<string, object?>? headers = null)
+        {
+            var factory = new ConnectionFactory
+            {
+                HostName = "localhost",
+                Port = _port,
+                UserName = RabbitMqBuilder.DefaultUsername,
+                Password = RabbitMqBuilder.DefaultPassword,
+            };
+            await using var connection = await factory.CreateConnectionAsync(Cancellation);
+            await using var channel = await connection.CreateChannelAsync(
+                new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), Cancellation);
+            await channel.ExchangeDeclareAsync(EventMessages.Exchange, ExchangeType.Topic, durable: true, autoDelete: false, cancellationToken: Cancellation);
+            var properties = new BasicProperties { Persistent = true, ContentType = "application/json", Headers = headers };
+            await channel.BasicPublishAsync(EventMessages.Exchange, routingKey, mandatory: true, properties, Encoding.UTF8.GetBytes(body), Cancellation);
+        }
+
+        /// <summary>
+        /// Waits until <paramref name="queue"/> exists and has a consumer, as the service declares
+        /// it once its host has started.
+        /// </summary>
+        public async Task WaitForConsumerAsync(string queue)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            var factory = new ConnectionFactory
+            {
+                HostName = "localhost",
+                Port = _port,
+                UserName = RabbitMqBuilder.DefaultUsername,
+                Password = RabbitMqBuilder.DefaultPassword,
+            };
+            await using var connection = await factory.CreateConnectionAsync(Cancellation);
+            while (true)
+            {
+                // A passive declaration of a missing queue closes its channel, so each try has one.
+                try
+                {
+                    await using var channel = await connection.CreateChannelAsync(cancellationToken: timeout.Token);
+                    if ((await channel.QueueDeclarePassiveAsync(queue, timeout.Token)).ConsumerCount > 0)
+                    {
+                        return;
+                    }
+                }
+                catch (RabbitMQ.Client.Exceptions.OperationInterruptedException)
+                {
+                }
+
+                await Task.Delay(100, timeout.Token);
+            }
+        }
+
+        /// <summary>
+        /// How many messages wait in <paramref name="queue"/>.
+        /// </summary>
+        public async Task<uint> MessageCountAsync(string queue)
+        {
+            var factory = new ConnectionFactory
+            {
+                HostName = "localhost",
+                Port = _port,
+                UserName = RabbitMqBuilder.DefaultUsername,
+                Password = RabbitMqBuilder.DefaultPassword,
+            };
+            await using var connection = await factory.CreateConnectionAsync(Cancellation);
+            await using var channel = await connection.CreateChannelAsync(cancellationToken: Cancellation);
+            return await channel.MessageCountAsync(queue, Cancellation);
+        }
+
         public static Task<int> UnpublishedAsync(FunnelService service, Domain.Tenancy.TenantId tenant) =>
             CountAsync(service, tenant, "SELECT COUNT(*) FROM funnel.Outbox WHERE PublishedAt IS NULL");
 
@@ -168,8 +242,10 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
 
         public async ValueTask DisposeAsync() => await Container.DisposeAsync();
 
-        // Through the tenant's own session, as row-level security requires.
-        private static async Task<int> CountAsync(FunnelService service, Domain.Tenancy.TenantId tenant, string query)
+        /// <summary>
+        /// Runs a COUNT query through the tenant's own session, as row-level security requires.
+        /// </summary>
+        public static async Task<int> CountAsync(FunnelService service, Domain.Tenancy.TenantId tenant, string query)
         {
             await using var connection = new SqlConnection(service.ConnectionString);
             await connection.OpenAsync(Cancellation);
@@ -230,4 +306,15 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
         public string? Header(string name) =>
             Properties.Headers?.TryGetValue(name, out var value) == true && value is byte[] bytes ? Encoding.UTF8.GetString(bytes) : null;
     }
+}
+
+/// <summary>
+/// The tests that use the broker share one, and run one class at a time: every host with a broker
+/// publishes the whole outbox, which is shared by all tests, so a second broker would take the
+/// events a test waits for, and stopping the broker would break the other class's tests.
+/// </summary>
+[CollectionDefinition(Name)]
+public sealed class SharedBroker : ICollectionFixture<MessagingTests.Broker>
+{
+    public const string Name = "Broker";
 }

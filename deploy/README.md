@@ -59,6 +59,12 @@ Funnel publishes every status change through its outbox (ADR 0005, ADR 0007):
 - A message is persistent, has the event's id as its message id, and carries `traceparent`, `tracestate` and `tenant-id` headers. Its publish span is a child of the request's, so the trace in Tempo goes from the request to the broker.
 - Delivery is at least once: consumers deduplicate by the event's id and order by the Opportunity's version.
 
+Funnel consumes Catalog's `PostingCataloged` from its own durable queue, `funnel.posting-cataloged`, bound to `catalog.posting-cataloged` ([`PostingCatalogedConsumer`](../src/funnel/JobFunnel.Funnel.Infrastructure/Messaging/PostingCatalogedConsumer.cs)), in the API's process:
+
+- One event at a time, acknowledged only once its effect is committed. In a scope bound to the event's tenant, a `funnel.ProcessedEvents` row with the event's id and the Opportunity are written in one transaction, so a redelivered event finds its row and changes nothing. A posting already in the funnel keeps its Opportunity.
+- An unreadable event, or one that breaks a domain rule, goes to `funnel.posting-cataloged.dead`; any other failure, such as SQL Server restarting, puts the event back after 5 s. To look at the dead letters on the node, there is no management UI: `kubectl -n job-funnel exec rabbitmq-0 -- rabbitmqctl list_queues name messages`.
+- Processing is a consumer span of the publication's trace, so a trace goes from Catalog's request to the Opportunity.
+
 Row-level security covers the outbox too. A tenant's session sees and writes only its own events, and the publisher's session, bound to no tenant, can read and mark every tenant's events but nothing else (`TenantIsolation.AddOutbox`).
 
 ## Observability

@@ -247,6 +247,28 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     b.ToTable("Outbox", "funnel");
                 });
 
+            modelBuilder.Entity("JobFunnel.Funnel.Infrastructure.Messaging.ProcessedEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ProcessedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("TenantId");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ProcessedEvents", "funnel");
+                });
+
             modelBuilder.Entity("JobFunnel.Funnel.Domain.Opportunities.Transition", b =>
                 {
                     b.HasOne("JobFunnel.Funnel.Domain.Opportunities.Opportunity", null)

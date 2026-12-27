@@ -17,6 +17,8 @@ public sealed class FunnelDbContext(DbContextOptions<FunnelDbContext> options) :
 
     internal DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
 
+    internal DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
+
     /// <summary>
     /// Saves, and writes the status changes of the Opportunities being saved to the outbox in the
     /// same transaction, so an event is published if and only if its change was stored.

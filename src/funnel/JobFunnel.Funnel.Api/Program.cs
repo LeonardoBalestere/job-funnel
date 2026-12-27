@@ -27,7 +27,8 @@ builder.Services.AddSerilog(
 
 builder.Services.AddFunnelTelemetry(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<ITenantContext, RequestTenantContext>();
+builder.Services.AddScoped<TenantScope>();
+builder.Services.AddScoped<ITenantContext>(provider => provider.GetRequiredService<TenantScope>());
 builder.Services.AddOwnerSignIn(builder.Configuration, builder.Environment);
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddDemonstrationRateLimit(builder.Configuration);

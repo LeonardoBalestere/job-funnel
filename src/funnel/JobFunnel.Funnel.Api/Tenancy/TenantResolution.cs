@@ -1,3 +1,4 @@
+using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Domain.Tenancy;
 using Microsoft.AspNetCore.Authentication;
 
@@ -49,8 +50,11 @@ internal sealed class TenantResolution(RequestDelegate next, IConfiguration conf
         await RefuseAsync(context, StatusCodes.Status403Forbidden, "The signed-in user has no tenant.");
     }
 
+    // The scope's tenant is what data access binds every connection to; the feature is what the
+    // demonstration rate limit reads.
     private Task ContinueAsAsync(HttpContext context, TenantId tenant)
     {
+        context.RequestServices.GetRequiredService<TenantScope>().Bind(tenant);
         context.Features.Set(new TenantFeature(tenant));
         return next(context);
     }

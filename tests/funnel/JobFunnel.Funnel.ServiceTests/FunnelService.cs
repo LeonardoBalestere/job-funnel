@@ -44,6 +44,9 @@ public sealed class FunnelService : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
+        // Every derived factory is a host of its own; without this, each one watches its
+        // appsettings files, and the tests' hosts exhaust the runner's inotify instances.
+        Environment.SetEnvironmentVariable("DOTNET_hostBuilder__reloadConfigOnChange", "false");
         await _sqlServer.StartAsync();
         ConnectionString = new SqlConnectionStringBuilder(_sqlServer.GetConnectionString()) { InitialCatalog = "Funnel" }.ConnectionString;
 
