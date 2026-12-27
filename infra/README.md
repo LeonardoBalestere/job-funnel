@@ -6,6 +6,7 @@ The permanent environment of [ADR 0010](../docs/adr/0010-single-node-k3s-with-in
 |---|---|---|
 | [`bootstrap/`](./bootstrap) | The S3 bucket that holds the state of the other stacks: versioned, encrypted, private, TLS only | Local, run once |
 | [`base/`](./base) | Network, the k3s node, its data volume and fixed address, ECR repositories, the API's DNS record, the pipeline's OIDC deploy role, and the bucket for SQL Server's backups | In the bucket, locked with an S3 lock file |
+| [`local/`](./local/README.md) | Not a stack: the sign-in of `base`, emulated in LocalStack on a developer's machine | None |
 
 The identity provider (Cognito, [ADR 0009](../docs/adr/0009-amazon-cognito-as-identity-provider.md)) is not here yet; it arrives with the sign-in work.
 
