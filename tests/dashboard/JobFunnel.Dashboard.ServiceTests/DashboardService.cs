@@ -59,6 +59,8 @@ public sealed class DashboardService : IAsyncLifetime
                 .UseEnvironment("Testing")
                 .UseSetting($"ConnectionStrings:{DashboardHosting.ConnectionStringName}", _mongoDb.GetConnectionString())
                 .UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString())
+                // The tests read the demonstration anonymously, polling; the limit is Funnel's tests' job.
+                .UseSetting("RateLimiting:Demonstration:PermitLimit", "100000")
                 .UseSetting("RabbitMq:Host", broker.Host)
                 .UseSetting("RabbitMq:Port", broker.Port.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 .UseSetting("RabbitMq:UserName", RabbitMqBuilder.DefaultUsername)
