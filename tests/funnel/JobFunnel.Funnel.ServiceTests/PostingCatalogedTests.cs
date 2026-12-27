@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json.Nodes;
 using JobFunnel.Funnel.Application.Opportunities;
 using JobFunnel.Funnel.Application.Tenancy;
-using JobFunnel.Funnel.Domain.Postings;
 using JobFunnel.Funnel.Domain.Tenancy;
 using JobFunnel.Funnel.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -33,7 +32,7 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         await broker.WaitForConsumerAsync("funnel.posting-cataloged");
     }
 
-    private static JsonObject Cataloged(TenantId tenant, string origin = "AutomatedSearch", string? url = null, Guid? id = null)
+    private static JsonObject Cataloged(TenantId tenant, string origin = "AutomatedSearch", string? url = null, Guid? id = null, string? postingId = null)
     {
         var link = new Uri(url ?? Postings.NewLink());
         var manual = origin == "Manual";
@@ -42,7 +41,7 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
             ["id"] = (id ?? Guid.CreateVersion7()).ToString(),
             ["tenantId"] = tenant.ToString(),
             ["occurredAt"] = "2026-12-27T03:00:00+00:00",
-            ["postingId"] = NormalizedLink.Of(link).PostingId,
+            ["postingId"] = postingId ?? Opportunities.NewPostingId(),
             ["postingVersion"] = 1,
             ["url"] = link.ToString(),
             ["title"] = "Platform Engineer",
@@ -124,8 +123,9 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         var link = Postings.NewLink();
         await ConsumingAsync();
         using var client = FunnelService.SignedInAs(tenant, Consuming);
-        var registered = await FunnelApi.RegisterAsync(client, Postings.Manual(link));
-        var cataloged = Cataloged(tenant, url: link);
+        var postingId = Opportunities.NewPostingId();
+        var registered = await service.RegisterAsync(client, Postings.Manual(link), postingId);
+        var cataloged = Cataloged(tenant, url: link, postingId: postingId);
 
         await broker.PublishAsync(RoutingKey, cataloged.ToJsonString());
         await WaitUntilAsync(async () => await ProcessedAsync(tenant, (string)cataloged["id"]!) == 1);

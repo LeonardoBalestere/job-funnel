@@ -1,4 +1,6 @@
 using System.Net.Http.Headers;
+using System.Text.Json.Nodes;
+using JobFunnel.Funnel.Application.Opportunities;
 using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Domain.Opportunities;
 using JobFunnel.Funnel.Domain.Tenancy;
@@ -10,6 +12,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Testcontainers.MsSql;
@@ -117,6 +120,41 @@ public sealed class FunnelService : IAsyncLifetime
         var db = scope.ServiceProvider.GetRequiredService<FunnelDbContext>();
         db.Opportunities.AddRange(opportunities);
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Puts <paramref name="posting"/>, one added by hand by default, into the funnel of the tenant
+    /// <paramref name="client"/> is signed in for, as consuming its <c>PostingCataloged</c> does,
+    /// under <paramref name="postingId"/> or an id of its own; returns the new Opportunity's id.
+    /// </summary>
+    public async Task<string> RegisterAsync(HttpClient client, JsonObject? posting = null, string? postingId = null)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        var tenant = new TenantId(Guid.Parse(new JsonWebToken(client.DefaultRequestHeaders.Authorization!.Parameter).Subject));
+        posting ??= Postings.Manual();
+        var snapshot = new PostingSnapshot
+        {
+            Title = (string)posting["title"]!,
+            Company = (string)posting["company"]!,
+            Url = new Uri((string)posting["url"]!),
+            Location = (string?)posting["location"] ?? "",
+            WorkMode = Enum.Parse<WorkMode>((string)posting["workMode"]!),
+            Level = (string?)posting["level"] ?? "",
+            International = (bool?)posting["international"] ?? false,
+            SalaryText = (string?)posting["salaryText"] ?? "",
+            Channel = (string?)posting["channel"] ?? "",
+            Origin = Enum.Parse<Origin>((string)posting["origin"]!),
+            FitScore = (int?)posting["fitScore"],
+            FitReason = (string?)posting["fitReason"],
+            PublishedAt = posting["publishedAt"] is { } published ? DateOnly.Parse((string)published!, System.Globalization.CultureInfo.InvariantCulture) : null,
+            PostingVersion = 1,
+            Terms = posting["terms"]?.AsArray().Select(t => (string)t!).ToList() ?? [],
+        };
+        await using var scope = ForTenant(tenant).Services.CreateAsyncScope();
+        var registration = await scope.ServiceProvider.GetRequiredService<RegisterPostingHandler>()
+            .HandleAsync(new RegisterPosting(postingId ?? Opportunities.NewPostingId(), snapshot), CancellationToken.None);
+        registration.AlreadyRegistered.ShouldBeFalse();
+        return registration.OpportunityId.ToString();
     }
 
     /// <summary>

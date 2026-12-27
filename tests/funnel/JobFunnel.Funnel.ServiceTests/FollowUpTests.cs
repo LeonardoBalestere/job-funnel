@@ -125,7 +125,7 @@ public class FollowUpTests(FunnelService service)
     public async Task A_follow_up_outside_applied_and_interview_is_refused(string status)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         if (status != "ToApply")
         {
             await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, status);

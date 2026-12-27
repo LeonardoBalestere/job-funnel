@@ -9,10 +9,9 @@ namespace JobFunnel.Funnel.Application.Opportunities;
 /// <see cref="OpportunityStatus.New"/> otherwise.
 /// </summary>
 /// <remarks>
-/// Funnel rule 1 has an Opportunity created only by consuming <c>PostingCataloged</c>. Until
-/// Catalog exists, the owner sends this command through a provisional endpoint instead; from
-/// phase 2 that consumer sends it, in a scope that acts for the event's tenant, and the endpoint
-/// is removed (ADR 0002).
+/// Funnel rule 1 has an Opportunity created only by consuming <c>PostingCataloged</c>: that
+/// consumer sends this command, in a scope that acts for the event's tenant (ADR 0002). Phase 1's
+/// provisional registration endpoint, which sent it before Catalog existed, is gone.
 /// </remarks>
 public sealed record RegisterPosting(string PostingId, PostingSnapshot Posting);
 

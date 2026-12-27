@@ -17,7 +17,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task The_owner_moves_an_opportunity_forward_skipping_statuses()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         var changed = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Interview");
 
@@ -34,7 +34,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task The_owner_accepts_an_offer()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Offer");
 
         var changed = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Accepted");
@@ -47,7 +47,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task The_owner_discards_an_opportunity_with_a_reason()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         var changed = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Discarded", "NotInterested");
 
@@ -67,7 +67,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_discard_reason_is_required_to_discard_and_refused_otherwise(string status, string? discardReason)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         var before = await FunnelApi.FindAsync(client, opportunity);
 
         using var response = await FunnelApi.ChangeStatusAsync(client, opportunity, status, (int)before["version"]!, discardReason);
@@ -87,7 +87,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_status_change_names_a_status_and_the_version_it_was_decided_on(string body)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
 
         using var response = await client.PostAsync(FunnelApi.TransitionsOf(opportunity), content, Cancellation);
@@ -100,7 +100,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task The_application_date_is_set_on_first_reaching_applied_and_kept_moving_forward_and_discarding()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         var applied = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
         var interview = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Interview");
@@ -116,7 +116,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task The_history_lists_each_transition_in_order_with_its_date_and_actor()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         var start = DateTimeOffset.UtcNow.AddMinutes(-1);
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Offer");
@@ -140,7 +140,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_new_opportunity_has_no_transitions()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         (await FunnelApi.ReadTransitionsAsync(client, opportunity)).ShouldBeEmpty();
     }
@@ -149,7 +149,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_change_to_the_current_status_is_refused()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         var before = await FunnelApi.FindAsync(client, opportunity);
 
         using var response = await FunnelApi.ChangeStatusAsync(client, opportunity, "ToApply", (int)before["version"]!);
@@ -163,7 +163,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task Moving_back_is_a_correction_that_voids_the_transitions_it_undoes()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         var applied = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Offer");
 
@@ -188,7 +188,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_correction_to_before_applied_clears_the_application_date()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
 
         var corrected = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "ToApply");
@@ -204,7 +204,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task Reopening_returns_a_discarded_opportunity_to_its_status_before_and_clears_the_reason()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Interview");
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Discarded", "RejectedByCompany");
 
@@ -231,7 +231,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_discarded_opportunity_is_reopened_only_to_its_status_before(string status)
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Interview");
         var discarded = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Discarded", "NoResponse");
 
@@ -249,7 +249,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_discarded_opportunity_is_not_discarded_again()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         var discarded = await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Discarded", "PostingClosed");
 
         using var response = await FunnelApi.ChangeStatusAsync(client, opportunity, "Discarded", (int)discarded["version"]!, "Duplicate");
@@ -262,7 +262,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task A_change_decided_on_a_stale_version_is_rejected()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         var seen = (int)(await FunnelApi.FindAsync(client, opportunity))["version"]!;
         await FunnelApi.ChangeStatusOrFailAsync(client, opportunity, "Applied");
 
@@ -278,7 +278,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task Of_concurrent_changes_decided_on_the_same_version_one_wins_and_the_others_are_rejected()
     {
         using var client = service.SignedInAs(Opportunities.NewTenant());
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         // Warmed up, so the requests race to the database instead of queueing behind start-up.
         await FunnelApi.ReadTransitionsAsync(client, opportunity);
         var version = (int)(await FunnelApi.FindAsync(client, opportunity))["version"]!;
@@ -305,7 +305,7 @@ public class OpportunityStatusTests(FunnelService service)
     public async Task An_opportunity_the_tenant_does_not_have_is_not_found()
     {
         using var owner = service.SignedInAs(Opportunities.NewTenant());
-        var others = await FunnelApi.RegisterAsync(owner);
+        var others = await service.RegisterAsync(owner);
         using var client = service.SignedInAs(Opportunities.NewTenant());
 
         foreach (var opportunity in new[] { others, Guid.NewGuid().ToString() })

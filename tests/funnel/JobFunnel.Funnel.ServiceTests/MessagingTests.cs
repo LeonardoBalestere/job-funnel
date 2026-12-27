@@ -25,7 +25,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
     {
         var tenant = Opportunities.NewTenant();
         using var client = FunnelService.SignedInAs(tenant, broker.Publishing(service));
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await using var consumer = await broker.ConsumeAsync();
         var trace = ActivityTraceId.CreateRandom();
 
@@ -55,7 +55,9 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
         message.Header(FunnelMessaging.TenantHeader).ShouldBe(tenant.ToString());
         // The publish is a span of the request's trace.
         message.Header(FunnelMessaging.TraceParentHeader)!.ShouldStartWith($"00-{trace}-");
-        (await Broker.UnpublishedAsync(service, tenant)).ShouldBe(0);
+        // The publisher marks the event published once the broker confirms it, which can be just
+        // after the consumer above received it.
+        await WaitUntilAsync(async () => await Broker.UnpublishedAsync(service, tenant) == 0);
     }
 
     [Fact]
@@ -63,7 +65,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
     {
         var tenant = Opportunities.NewTenant();
         using var client = FunnelService.SignedInAs(tenant, broker.Publishing(service));
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
         await using (await broker.ConsumeAsync())
         {
             // Declares the durable queue before the broker goes away.
@@ -92,7 +94,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
     {
         var tenant = Opportunities.NewTenant();
         using var client = FunnelService.SignedInAs(tenant, broker.Publishing(service));
-        var opportunity = await FunnelApi.RegisterAsync(client);
+        var opportunity = await service.RegisterAsync(client);
 
         using var stale = await FunnelApi.ChangeStatusAsync(client, opportunity, "Applied", version: 7);
         stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
