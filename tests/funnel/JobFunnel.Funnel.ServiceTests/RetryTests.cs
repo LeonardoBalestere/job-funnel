@@ -23,7 +23,8 @@ public sealed class RetryTests(MessagingTests.Broker broker)
     private sealed class FailingConsumer(string queue, Func<ReceivedMessage, int, Task> handle, IOptions<RabbitMqOptions> options)
         : RetryingConsumer(options, TimeProvider.System, NullLogger.Instance)
     {
-        private static readonly ActivitySource Source = new("JobFunnel.Funnel.ServiceTests.Retries");
+        public const string SourceName = "JobFunnel.Funnel.ServiceTests.Retries";
+        private static readonly ActivitySource Source = new(SourceName);
         private int _deliveries;
 
         public ConcurrentQueue<(DateTimeOffset At, int PreviousAttempts)> Deliveries { get; } = new();
@@ -86,6 +87,75 @@ public sealed class RetryTests(MessagingTests.Broker broker)
         secondWait.ShouldBeGreaterThanOrEqualTo(Delays[1] - TimeSpan.FromMilliseconds(50));
         secondWait.ShouldBeGreaterThan(firstWait);
         (await broker.MessageCountAsync(queue)).ShouldBe(0u);
+        await consumer.StopAsync(Cancellation);
+    }
+
+    [Fact]
+    public async Task A_retried_message_keeps_its_trace_and_its_dead_lettering_says_why()
+    {
+        var queue = NewQueue();
+        var trace = ActivityTraceId.CreateRandom();
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == FailingConsumer.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == trace)
+                {
+                    spans.Enqueue(activity);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var consumer = await StartAsync(queue, (_, _) => throw new InvalidOperationException("Failing on purpose"));
+
+        await broker.PublishAsync(queue, "{}", new Dictionary<string, object?>
+        {
+            [MessageNames.TraceParentHeader] = System.Text.Encoding.UTF8.GetBytes($"00-{trace}-{ActivitySpanId.CreateRandom()}-01"),
+        });
+
+        await WaitUntilAsync(() => Task.FromResult(spans.Count == 3));
+        var attempts = spans.OrderBy(s => s.StartTimeUtc).ToArray();
+        attempts.Select(s => s.GetTagItem("job_funnel.retry")).ShouldBe([1, 2, null]);
+        attempts.ShouldAllBe(s => s.Status == ActivityStatusCode.Error);
+        attempts[^1].GetTagItem("job_funnel.dead_lettered").ShouldBe(true);
+        attempts[^1].GetTagItem("job_funnel.dead_letter_reason").ShouldBe("Failed 3 times: Failing on purpose");
+        attempts[^1].Events.ShouldContain(e => e.Name == "exception");
+        await consumer.StopAsync(Cancellation);
+    }
+
+    [Fact]
+    public async Task An_undeliverable_messages_span_says_why_it_was_dead_lettered()
+    {
+        var queue = NewQueue();
+        var trace = ActivityTraceId.CreateRandom();
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == FailingConsumer.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == trace)
+                {
+                    spans.Enqueue(activity);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var consumer = await StartAsync(queue, (_, _) => throw new UndeliverableMessageException("Unreadable on purpose"));
+
+        await broker.PublishAsync(queue, "{}", new Dictionary<string, object?>
+        {
+            [MessageNames.TraceParentHeader] = System.Text.Encoding.UTF8.GetBytes($"00-{trace}-{ActivitySpanId.CreateRandom()}-01"),
+        });
+
+        await WaitUntilAsync(() => Task.FromResult(!spans.IsEmpty));
+        var span = spans.Single();
+        span.GetTagItem("job_funnel.dead_lettered").ShouldBe(true);
+        span.GetTagItem("job_funnel.dead_letter_reason").ShouldBe("Unreadable on purpose");
         await consumer.StopAsync(Cancellation);
     }
 

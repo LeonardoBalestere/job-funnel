@@ -194,7 +194,8 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         ActivitySource.AddActivityListener(listener);
         await ConsumingAsync();
 
-        await broker.PublishAsync(RoutingKey, Cataloged(tenant).ToJsonString(), new Dictionary<string, object?>
+        var cataloged = Cataloged(tenant);
+        await broker.PublishAsync(RoutingKey, cataloged.ToJsonString(), new Dictionary<string, object?>
         {
             ["traceparent"] = Encoding.UTF8.GetBytes($"00-{trace}-{ActivitySpanId.CreateRandom()}-01"),
         });
@@ -207,6 +208,12 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
                 return Task.FromResult(spans.Any(s => s.Kind == ActivityKind.Consumer && s.TraceId == trace));
             }
         });
+        lock (spans)
+        {
+            // The posting's id is what its trace is found by in Grafana (deploy/README.md).
+            spans.Single(s => s.Kind == ActivityKind.Consumer && s.TraceId == trace)
+                .GetTagItem("job_funnel.posting_id").ShouldBe((string?)cataloged["postingId"]);
+        }
     }
 
     [Fact]

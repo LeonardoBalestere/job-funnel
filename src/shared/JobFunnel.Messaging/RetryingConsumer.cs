@@ -240,7 +240,7 @@ public abstract partial class RetryingConsumer(IOptions<RabbitMqOptions> options
         }
         catch (UndeliverableMessageException exception)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+            DeadLettered(activity, exception, exception.Message);
             LogUndeliverable(logger, exception, message.MessageId, DeadLetterQueue);
             await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, cancellationToken);
         }
@@ -253,14 +253,25 @@ public abstract partial class RetryingConsumer(IOptions<RabbitMqOptions> options
 #pragma warning restore CA1031
         {
             activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
-            await RetryAsync(channel, delivery, message, exception);
+            activity?.AddException(exception);
+            await RetryAsync(channel, delivery, message, exception, activity);
         }
     }
 
-    private async Task RetryAsync(IChannel channel, BasicDeliverEventArgs delivery, ReceivedMessage message, Exception failure)
+    // The span of a dead-lettered message says so and why, so its trace shows where the posting stopped.
+    private static void DeadLettered(Activity? activity, Exception exception, string reason)
+    {
+        activity?.SetStatus(ActivityStatusCode.Error, reason);
+        activity?.SetTag("job_funnel.dead_lettered", true);
+        activity?.SetTag("job_funnel.dead_letter_reason", reason);
+        activity?.AddException(exception);
+    }
+
+    private async Task RetryAsync(IChannel channel, BasicDeliverEventArgs delivery, ReceivedMessage message, Exception failure, Activity? activity)
     {
         if (message.PreviousAttempts >= RetryDelays.Count)
         {
+            DeadLettered(activity, failure, $"Failed {message.PreviousAttempts + 1} times: {failure.Message}");
             LogExhausted(logger, failure, message.MessageId, message.PreviousAttempts + 1, DeadLetterQueue);
             await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, CancellationToken.None);
             return;
@@ -276,7 +287,9 @@ public abstract partial class RetryingConsumer(IOptions<RabbitMqOptions> options
                     [AttemptsHeader] = retry,
                 },
             };
+            // The headers are copied, traceparent with them, so the retry continues the same trace.
             await _retries!.BasicPublishAsync("", RetryQueueOf(Queue, retry), mandatory: true, properties, delivery.Body, CancellationToken.None);
+            activity?.SetTag("job_funnel.retry", retry);
             LogRetrying(logger, failure, message.MessageId, retry, RetryDelays[retry - 1]);
             await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
         }

@@ -162,6 +162,22 @@ public class IngestionTests(CatalogService service)
     }
 
     [Fact]
+    public async Task A_submitted_postings_event_continues_the_trace_of_the_agents_call()
+    {
+        var tenant = Guid.NewGuid();
+        var trace = System.Diagnostics.ActivityTraceId.CreateRandom();
+        await using var agent = await service.SearchAgentAsync(tenant, traceParent: $"00-{trace}-{System.Diagnostics.ActivitySpanId.CreateRandom()}-01");
+
+        var postingId = (string?)Outcomes(await SubmitAsync(agent, Posting(NewLink()))).Single()!["postingId"];
+
+        // Funnel's and Dashboard's consumers continue the trace this header carries, so one trace
+        // follows the posting from the agent's call through the broker.
+        var (properties, _, _) = await service.NextEventAsync(tenant, postingId!);
+        var traceParent = Encoding.UTF8.GetString((byte[])properties.Headers!["traceparent"]!);
+        System.Diagnostics.ActivityContext.Parse(traceParent, null).TraceId.ShouldBe(trace);
+    }
+
+    [Fact]
     public async Task A_posting_whose_id_is_another_postings_alias_changes_nothing()
     {
         var tenant = Guid.NewGuid();

@@ -96,17 +96,18 @@ public sealed class DashboardService : IAsyncLifetime
 
     /// <summary>
     /// Publishes <paramref name="body"/> as Catalog or Funnel publishes an event: persistent, JSON,
-    /// typed, with its id as the message id.
+    /// typed, with its id as the message id, and in the trace <paramref name="traceParent"/> names.
     /// </summary>
-    public async Task PublishAsync(string type, string routingKey, object body)
+    public async Task PublishAsync(string type, string routingKey, object body, string? traceParent = null)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(body, Json);
         var id = JsonDocument.Parse(json).RootElement.GetProperty("id").GetString();
+        var headers = traceParent is null ? null : new Dictionary<string, object?> { ["traceparent"] = Encoding.UTF8.GetBytes(traceParent) };
         await _publisher!.BasicPublishAsync(
             Exchange,
             routingKey,
             mandatory: false,
-            new BasicProperties { Type = type, MessageId = id, ContentType = "application/json", Persistent = true },
+            new BasicProperties { Type = type, MessageId = id, ContentType = "application/json", Persistent = true, Headers = headers },
             json,
             Cancellation);
     }

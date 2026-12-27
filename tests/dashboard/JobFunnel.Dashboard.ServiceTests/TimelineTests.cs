@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using MongoDB.Bson;
 
 namespace JobFunnel.Dashboard.ServiceTests;
@@ -53,6 +55,36 @@ public class TimelineTests(DashboardService service)
     private static string NewPostingId() => Guid.NewGuid().ToString("N")[..16];
 
     private static List<string> Stages(BsonDocument timeline) => [.. timeline["StagesReached"].AsBsonArray.Select(s => s["Status"].AsString)];
+
+    [Fact]
+    public async Task Applying_a_posting_continues_the_trace_it_was_published_in()
+    {
+        var tenant = Guid.NewGuid();
+        var postingId = NewPostingId();
+        var trace = ActivityTraceId.CreateRandom();
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == JobFunnel.Dashboard.Api.Messaging.DashboardMessaging.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == trace)
+                {
+                    spans.Enqueue(activity);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        await service.PublishAsync("PostingCataloged", "catalog.posting-cataloged", Cataloged(tenant, postingId), $"00-{trace}-{ActivitySpanId.CreateRandom()}-01");
+
+        await DashboardService.WaitUntilAsync(() => Task.FromResult(!spans.IsEmpty));
+        var span = spans.Single();
+        span.Kind.ShouldBe(ActivityKind.Consumer);
+        // The posting's id is what its trace is found by in Grafana (deploy/README.md).
+        span.GetTagItem("job_funnel.posting_id").ShouldBe(postingId);
+    }
 
     [Fact]
     public async Task A_posting_and_its_opportunitys_changes_make_its_timeline()
