@@ -112,8 +112,11 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         await broker.PublishAsync(RoutingKey, cataloged.ToJsonString());
         await WaitUntilQueueIsEmptyAsync();
 
-        (await ListWhenAsync(tenant, _ => true)).Count.ShouldBe(1);
+        var list = await ListWhenAsync(tenant, _ => true);
+        list.Count.ShouldBe(1);
         (await ProcessedAsync(tenant, (string)cataloged["id"]!)).ShouldBe(1);
+        // The open boards heard of the new Opportunity once, when it was created.
+        Boards.ToldTo(tenant).ShouldBe([new OpportunityCreated(Guid.Parse((string)list.Single()!["id"]!), (string)cataloged["postingId"]!)]);
     }
 
     [Fact]
@@ -133,6 +136,7 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         var list = await FunnelApi.ListAsync(client);
         list.Count.ShouldBe(1);
         ((string?)list.Single()!["id"]).ShouldBe(registered);
+        Boards.ToldTo(tenant).ShouldBeEmpty();
     }
 
     [Fact]

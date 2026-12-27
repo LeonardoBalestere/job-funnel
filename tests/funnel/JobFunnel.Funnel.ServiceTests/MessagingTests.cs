@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using JobFunnel.Funnel.Infrastructure.Messaging;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using RabbitMQ.Client;
 using Testcontainers.RabbitMq;
@@ -144,7 +145,8 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
                 .UseSetting("RabbitMq:Port", _port.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 .UseSetting("RabbitMq:UserName", RabbitMqBuilder.DefaultUsername)
                 .UseSetting("RabbitMq:Password", RabbitMqBuilder.DefaultPassword)
-                .UseSetting("RabbitMq:PollInterval", "00:00:00.100"));
+                .UseSetting("RabbitMq:PollInterval", "00:00:00.100")
+                .ConfigureTestServices(Boards.Record));
 
         /// <summary>
         /// A consumer of every event Funnel publishes, through a durable queue of its own.

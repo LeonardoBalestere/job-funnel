@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using JobFunnel.Funnel.Api.Health;
 using JobFunnel.Funnel.Api.Identity;
+using JobFunnel.Funnel.Api.Live;
 using JobFunnel.Funnel.Api.OpenApi;
 using JobFunnel.Funnel.Api.Opportunities;
 using JobFunnel.Funnel.Api.Reminders;
@@ -41,6 +42,7 @@ builder.Services.AddOwnerSignIn(
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
+builder.Services.AddLiveBoards();
 builder.Services.AddFunnelMessaging(builder.Configuration);
 builder.Services.AddScoped<RegisterPostingHandler>();
 builder.Services.AddScoped<ReplaceNotesHandler>();
@@ -86,12 +88,14 @@ app.UseWhen(
     context => context.Request.Path.StartsWithSegments("/v1"),
     api => api.UseMiddleware<TenantResolution>());
 app.UseRateLimiter();
+app.UseWebSockets();
 
 app.MapFunnelHealthChecks();
 app.MapOpenApi();
 var v1 = app.MapGroup("/v1");
 v1.MapOpportunityEndpoints();
 v1.MapReminderSettingsEndpoints();
+app.MapLiveBoards();
 if (DevelopmentSignIn.IsEnabled(app.Configuration, app.Environment))
 {
     app.MapDevelopmentSignIn(app.Configuration);
