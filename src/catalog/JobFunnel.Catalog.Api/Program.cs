@@ -33,7 +33,12 @@ builder.Services.AddOwnerSignIn(builder.Configuration, builder.Environment)
     .AddIngestionSignIn(builder.Configuration, builder.Environment);
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddCatalogInfrastructure(builder.Configuration);
-builder.Services.AddCatalogIndexes();
+// The build-time OpenAPI generation builds the host with no database: the indexes wait for a real start.
+if (System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name != "GetDocument.Insider")
+{
+    builder.Services.AddCatalogIndexes();
+}
+
 builder.Services.AddScoped<RegisterJobPostingHandler>();
 builder.Services.AddSingleton(builder.Configuration.GetSection(IngestionOptions.Section).Get<IngestionOptions>() ?? new IngestionOptions());
 builder.Services.AddScoped<SubmitPostingsHandler>();

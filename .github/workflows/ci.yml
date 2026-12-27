@@ -49,18 +49,27 @@ jobs:
       - name: Back up and restore SQL Server
         run: deploy/restore/tests/backup_restore_test.sh
 
-      # The /v1 contract the web app generates its types from (ADR 0011). The build runs the API's
+      # The /v1 contracts the web app generates its types from (ADR 0011). The build runs each API's
       # entry point just far enough to describe its endpoints; it needs no database.
-      - name: Generate the OpenAPI document
-        run: >
-          dotnet build src/funnel/JobFunnel.Funnel.Api --no-restore --configuration Release
-          -p:OpenApiGenerateDocuments=true -p:OpenApiDocumentsDirectory="$RUNNER_TEMP/openapi"
+      - name: Generate the OpenAPI documents
+        run: |
+          for api in src/funnel/JobFunnel.Funnel.Api src/catalog/JobFunnel.Catalog.Api; do
+            dotnet build "$api" --no-restore --configuration Release \
+              -p:OpenApiGenerateDocuments=true -p:OpenApiDocumentsDirectory="$RUNNER_TEMP/openapi"
+          done
 
-      - name: Publish the OpenAPI document
+      - name: Publish the Funnel OpenAPI document
         uses: actions/upload-artifact@v7
         with:
           name: openapi-funnel-v1
           path: ${{ runner.temp }}/openapi/funnel.json
+          if-no-files-found: error
+
+      - name: Publish the Catalog OpenAPI document
+        uses: actions/upload-artifact@v7
+        with:
+          name: openapi-catalog-v1
+          path: ${{ runner.temp }}/openapi/catalog.json
           if-no-files-found: error
 
   # A separate job, because the SonarQube scanner turns off warnings-as-errors for the build it wraps.
