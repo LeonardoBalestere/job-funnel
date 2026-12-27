@@ -1,0 +1,35 @@
+suite: ingress
+templates:
+  - templates/ingress.yaml
+release:
+  name: dashboard-api
+set:
+  image.repository: registry.example/dashboard-api
+  image.tag: abc123
+  ingress.host: api.example.com
+tests:
+  - it: refuses to render without the host
+    set:
+      ingress.host: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.host is required
+
+  - it: takes only Dashboard's path of the host, leaving the rest to the other services
+    asserts:
+      - equal:
+          path: spec.rules[0].http.paths
+          value:
+            - path: /v1/dashboard
+              pathType: Prefix
+              backend: { service: { name: dashboard-api, port: { name: http } } }
+
+  - it: uses the host's existing certificate without asking cert-manager for another
+    set:
+      ingress.tlsSecretName: funnel-api-tls
+    asserts:
+      - equal:
+          path: spec.tls[0].secretName
+          value: funnel-api-tls
+      - notExists:
+          path: metadata.annotations["cert-manager.io/cluster-issuer"]

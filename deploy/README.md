@@ -7,6 +7,7 @@ A merge to `main` puts the Funnel API, and then Catalog's API and worker, live o
 | [`charts/funnel-api/`](./charts/funnel-api) | The Funnel API: Deployment, Service, Ingress and the HTTP-to-HTTPS redirect |
 | [`charts/platform/`](./charts/platform) | What every service shares on top of cert-manager: the Let's Encrypt `ClusterIssuer` |
 | [`charts/catalog-api/`](./charts/catalog-api), [`charts/catalog-worker/`](./charts/catalog-worker) | Catalog's API, on the API host's `/v1/postings` and `/v1/duplicate-candidates`, and its worker, which publishes Catalog's outbox |
+| [`charts/dashboard-api/`](./charts/dashboard-api) | Dashboard's API, on the API host's `/v1/dashboard`, which keeps the Timelines and Term Coverage from Catalog's and Funnel's events |
 | [`charts/rabbitmq/`](./charts/rabbitmq), [`charts/mongodb/`](./charts/mongodb) | RabbitMQ, the broker, and MongoDB, Catalog's data store, as a replica set of one member; each a single-pod StatefulSet on a persistent volume |
 | [`charts/sql-server/`](./charts/sql-server) | SQL Server Express, Funnel's data store, as a single-pod StatefulSet on a persistent volume, and its hourly backup to S3 |
 | [`environments/single-node/`](./environments/single-node) | The values of the single-node cluster, one file per release. The managed cluster (ADR 0010) gets its own directory |
@@ -26,7 +27,7 @@ The `Funnel API image and deployment` job of the [CI workflow](../.github/workfl
 2. The job exchanges its GitHub OIDC token for the deploy role ([`infra/base/deploy.tf`](../infra/base/deploy.tf)). The role trusts only this repository's `main` branch, and no AWS keys are stored anywhere.
 3. The image is pushed to `job-funnel/funnel-api` in ECR, tagged with the commit. Tags are immutable; a re-run finds the image already there and does not push it again.
 4. [`pipeline/deploy.sh`](./pipeline/deploy.sh) finds the node by its tag and sends it, through Systems Manager Run Command, a script that carries this commit's charts, values and [`node/deploy.sh`](./node/deploy.sh) inline. The cluster's API is never exposed.
-5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); Grafana Alloy is deployed once its Grafana Cloud parameters exist ([Observability](#observability)); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); RabbitMQ likewise, with credentials generated on the node the first time ([RabbitMQ](#rabbitmq)); MongoDB likewise, after which its bootstrap initiates the replica set and creates Catalog's user if they are missing ([MongoDB](#mongodb)); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
+5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); Grafana Alloy is deployed once its Grafana Cloud parameters exist ([Observability](#observability)); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); RabbitMQ likewise, with credentials generated on the node the first time ([RabbitMQ](#rabbitmq)); MongoDB likewise, after which its bootstrap initiates the replica set and creates Catalog's user if they are missing, and Dashboard's user is created or its password set ([MongoDB](#mongodb)); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
 6. Before Helm touches the service's Deployment, a Job runs the new image with `migrate`: it applies the pending EF Core migrations and seeds the demonstration tenant, then exits. The API never migrates at start-up. If the migration fails, or the new pod does not become ready within ten minutes, Helm rolls back to the running release and the command fails; a failed migration Job is kept until the next deployment, for its logs.
 7. The pipeline prints the node's output and fails if the command failed. It then waits for `https://<api host>/health` to answer `Healthy` with a valid certificate, and checks that `http://` answers with a permanent redirect to it.
 
@@ -192,7 +193,7 @@ Traefik gives an Ingress with TLS only an HTTPS route, so the chart adds a secon
 
 MongoDB 8.0 runs as the `mongodb` StatefulSet in the `job-funnel` namespace, from [`charts/mongodb`](./charts/mongodb), as a replica set `rs0` of one member, since Catalog writes a posting and its event in one transaction (ADR 0006, ADR 0007). The member is named `mongodb-0.mongodb.job-funnel.svc.cluster.local:27017`, which every pod resolves; services connect with `mongodb://…@mongodb:27017/?replicaSet=rs0&authSource=admin`. Its data is a `local-path` volume of 2 GiB on the node's data volume. It requests and is limited to 1024 MiB, with WiredTiger's cache capped at 0.5 GB ([`recovery.md`](./recovery.md#headroom-for-phase-2)); it used 213 MiB idle in a local run with the chart's settings.
 
-The deployment generates the `mongodb-credentials` Secret on the node the first time: the root user `root`, the replica set's key file, and Catalog's user `catalog`, which may only read and write the `catalog` database. Like RabbitMQ's, the Secret is in no parameter and is never regenerated while it exists. After each upgrade, [`node/deploy.sh`](./node/deploy.sh) runs the chart's bootstrap with `mongosh` in the pod; it reads the passwords from the pod's environment, so they appear on no command line. Catalog's processes get their connection string from Kubernetes, which puts `CATALOG_USERNAME` and `CATALOG_PASSWORD` into it. There is no backup of MongoDB yet; it is not on SQL Server's hourly schedule.
+The deployment generates the `mongodb-credentials` Secret on the node the first time: the root user `root`, the replica set's key file, and Catalog's user `catalog`, which may only read and write the `catalog` database. Like RabbitMQ's, the Secret is in no parameter and is never regenerated while it exists. After each upgrade, [`node/deploy.sh`](./node/deploy.sh) runs the chart's bootstrap with `mongosh` in the pod; it reads the passwords from the pod's environment, so they appear on no command line. Catalog's processes get their connection string from Kubernetes, which puts `CATALOG_USERNAME` and `CATALOG_PASSWORD` into it. Dashboard's user `dashboard`, which may only read and write the `dashboard` database, is in a Secret of its own, `mongodb-dashboard-credentials`, also generated once: adding it to `mongodb-credentials` would change MongoDB's pod and restart it. After the bootstrap, the deployment creates the user, or sets its password to the Secret's, with a script it gives `mongosh` on standard input, so the password is on no command line. There is no backup of MongoDB yet; it is not on SQL Server's hourly schedule.
 
 ## Catalog
 
@@ -224,6 +225,11 @@ What the search routine's prompt should ask of the agent, once it writes to this
 4. For each spelling or channel that `read_taxonomy` did not have, call `suggest_mapping` once with the existing Term or Channel it means, by id, or a name for a new one.
 
 The MCP server refuses a term sent as a bare string, so the routine has to send the object form. The REST API (`POST /v1/postings`) still reads a bare string as `Mentioned`, so the web app keeps working while it moves to the object form.
+
+
+## Dashboard
+
+Dashboard runs as one process, `dashboard-api`, limited to 256 MiB like the others; it is the third of the three .NET processes of the budget in [`recovery.md`](./recovery.md#headroom-for-phase-2). It consumes `catalog.posting-cataloged`, `catalog.posting-recataloged`, `catalog.taxonomy-changed` and `funnel.opportunity-status-changed` from its queue `dashboard.events`, with the same retries and dead-lettering as Funnel's consumer, and keeps one Timeline per Opportunity and the Term Coverage in the `dashboard` database. Every write is guarded by the event's version, so a redelivered or late event changes nothing. It owns `/v1/dashboard` on the API host; until the metrics are served (#68) it answers only its health checks. It has no parameters yet; its Secret `dashboard-api-parameters` exists, empty.
 
 ## Secrets
 
@@ -274,11 +280,11 @@ Every merge to `main` then deploys. The first deployment takes longer: it instal
 
 ## Checks
 
-The `Helm charts and deployment scripts` job runs on every pull request, over the seven charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts, of the recovery drill and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
+The `Helm charts and deployment scripts` job runs on every pull request, over the eight charts: `helm lint`, the charts' [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites, a schema check of the rendered manifests with kubeconform, a Trivy scan of them (findings accepted by design are in [`.trivyignore.yaml`](./.trivyignore.yaml), each with its reason), ShellCheck, and the tests of the deployment scripts, of the recovery drill and of the backup upload, which run them against stand-ins for `aws`, `kubectl` and `helm`. The backups and the restore are tested end to end against SQL Server in the `Build, style and tests` job ([`backups.md`](./backups.md#tests)). Locally, with Helm and the helm-unittest plugin:
 
 ```sh
 helm unittest deploy/charts/funnel-api deploy/charts/platform deploy/charts/sql-server deploy/charts/rabbitmq \
-  deploy/charts/mongodb deploy/charts/catalog-api deploy/charts/catalog-worker
+  deploy/charts/mongodb deploy/charts/catalog-api deploy/charts/catalog-worker deploy/charts/dashboard-api
 ```
 
 ```sh

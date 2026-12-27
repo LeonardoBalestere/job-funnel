@@ -175,14 +175,14 @@ jobs:
             --set backup.region=us-east-1
           helm lint --strict charts/rabbitmq --values environments/single-node/rabbitmq.yaml
           helm lint --strict charts/mongodb --values environments/single-node/mongodb.yaml
-          for chart in catalog-api catalog-worker; do
+          for chart in catalog-api catalog-worker dashboard-api; do
             helm lint --strict "charts/$chart" --values "environments/single-node/$chart.yaml" \
               --set "image.repository=registry.example/$chart,image.tag=test,ingress.host=api.example.com"
           done
 
       - name: Test the charts
         working-directory: deploy
-        run: helm unittest charts/funnel-api charts/platform charts/sql-server charts/rabbitmq charts/mongodb charts/catalog-api charts/catalog-worker
+        run: helm unittest charts/funnel-api charts/platform charts/sql-server charts/rabbitmq charts/mongodb charts/catalog-api charts/catalog-worker charts/dashboard-api
 
       # Renders the single-node environment as it is deployed, for the schema check and Trivy.
       - name: Render the single-node environment
@@ -204,7 +204,7 @@ jobs:
           helm template mongodb charts/mongodb --namespace job-funnel \
             --values environments/single-node/mongodb.yaml --set credentials.checksum=test \
             >"$RUNNER_TEMP/rendered/mongodb.yaml"
-          for chart in catalog-api catalog-worker; do
+          for chart in catalog-api catalog-worker dashboard-api; do
             helm template "$chart" "charts/$chart" --namespace job-funnel \
               --values "environments/single-node/$chart.yaml" \
               --set "image.repository=registry.example/$chart,image.tag=test,ingress.host=api.example.com,secrets.checksum=test" \
@@ -401,7 +401,7 @@ jobs:
           echo "::error::https://$API_HOSTNAME/health did not answer Healthy"
           exit 1
 
-  # Catalog's two processes, built, scanned and deployed as the Funnel API is.
+  # Catalog's two processes and Dashboard's, built, scanned and deployed as the Funnel API is.
   catalog:
     name: ${{ matrix.title }} image and deployment
     # After the Funnel API, so one deployment runs on the node at a time, and the host's
@@ -417,6 +417,9 @@ jobs:
           - release: catalog-worker
             title: Catalog worker
             dockerfile: src/catalog/JobFunnel.Catalog.Worker/Dockerfile
+          - release: dashboard-api
+            title: Dashboard API
+            dockerfile: src/dashboard/JobFunnel.Dashboard.Api/Dockerfile
     runs-on: ubuntu-latest
     timeout-minutes: 60
 

@@ -69,7 +69,8 @@ public sealed record OpportunityStatusChangedMessage(
     OpportunityStatus ToStatus,
     DiscardReason? DiscardReason,
     Actor Actor,
-    bool VoidedEarlierTransitions)
+    bool VoidedEarlierTransitions,
+    string PostingId)
 {
     internal static OpportunityStatusChangedMessage From(OpportunityStatusChanged change) => new(
         change.Id,
@@ -82,5 +83,6 @@ public sealed record OpportunityStatusChangedMessage(
         change.ToStatus,
         change.DiscardReason,
         change.Actor,
-        change.VoidedEarlierTransitions);
+        change.VoidedEarlierTransitions,
+        change.PostingId);
 }

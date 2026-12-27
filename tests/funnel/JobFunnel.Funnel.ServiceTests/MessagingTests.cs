@@ -51,6 +51,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
         ((string?)body["actor"]).ShouldBe("Owner");
         ((int)body["opportunityVersion"]!).ShouldBe(2);
         ((bool)body["voidedEarlierTransitions"]!).ShouldBeFalse();
+        ((string?)body["postingId"]).ShouldNotBeNull().Length.ShouldBe(16);
         body["occurredAt"].ShouldNotBeNull();
         message.Header(FunnelMessaging.TenantHeader).ShouldBe(tenant.ToString());
         // The publish is a span of the request's trace.

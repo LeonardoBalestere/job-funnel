@@ -1,0 +1,6 @@
+apiVersion: v2
+name: dashboard-api
+description: The Dashboard service's API, which reads the Funnel's metrics from Catalog's and Funnel's events
+type: application
+# The chart is versioned with the repository; the image tag, set at deployment, is the commit.
+version: 0.1.0

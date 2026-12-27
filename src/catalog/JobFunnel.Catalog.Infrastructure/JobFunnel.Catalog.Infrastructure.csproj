@@ -2,14 +2,8 @@
 
   <ItemGroup>
     <PackageReference Include="MongoDB.Driver" />
-    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
-    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
     <PackageReference Include="RabbitMQ.Client" />
     <PackageReference Include="Serilog.AspNetCore" />
-    <PackageReference Include="Serilog.Sinks.OpenTelemetry" />
   </ItemGroup>
 
   <!-- The outbox publisher is a hosted service with options, as the processes that run it. -->
@@ -20,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="..\JobFunnel.Catalog.Application\JobFunnel.Catalog.Application.csproj" />
     <ProjectReference Include="..\..\shared\JobFunnel.Messaging\JobFunnel.Messaging.csproj" />
+    <ProjectReference Include="..\..\shared\JobFunnel.Telemetry\JobFunnel.Telemetry.csproj" />
   </ItemGroup>
 
 </Project>

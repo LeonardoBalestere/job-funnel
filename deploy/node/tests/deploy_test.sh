@@ -38,7 +38,10 @@ case "\$*" in
     echo "kind: Secret" ;;
   "get secret rabbitmq-credentials --namespace job-funnel") [ -z "\${RABBITMQ_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
   "get secret mongodb-credentials --namespace job-funnel") [ -z "\${MONGODB_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
+  "get secret mongodb-dashboard-credentials --namespace job-funnel") [ -z "\${DASHBOARD_SECRET_MISSING:-}" ] || exit 1 ;;
+  "get secret mongodb-dashboard-credentials --namespace job-funnel --output jsonpath="*) printf 'ab12cd34' | base64 ;;
   "get secret"*) echo '{"A":"Yg=="}' ;;
+  "exec --stdin"*) cat >>"$root/stdin" ;;
   apply*) cat >/dev/null ;;
   "get pod rabbitmq-0"*) [ -n "\${RABBITMQ_READY:-}" ] && echo true ;;
   "rollout status statefulset/rabbitmq"*) [ -z "\${RABBITMQ_FAILS:-}" ] || exit 1 ;;
@@ -180,6 +183,11 @@ check "a changed secret restarts MongoDB" \
   bash -c "grep '^helm upgrade --install mongodb ' '$root/calls' | grep -qE -- '--set-string credentials.checksum=[0-9a-f]{64}'"
 check "the replica set is bootstrapped in the pod, after MongoDB is deployed and before the service" \
   bash -c "grep -n '^helm upgrade --install mongodb \\|^kubectl exec mongodb-0 \\|^helm upgrade --install funnel-api ' '$root/calls' | cut -d' ' -f1,2,3 | cut -d: -f2 | tr '\n' '|' | grep -qx 'helm upgrade --install|kubectl exec mongodb-0|helm upgrade --install|'"
+check "Dashboard's user is set from its own Secret, after the bootstrap and before the service" \
+  bash -c "grep -n '^kubectl exec mongodb-0 \\|^kubectl exec --stdin mongodb-0 \\|^helm upgrade --install funnel-api ' '$root/calls' | cut -d' ' -f2,3 | cut -d: -f2 | tr '\n' '|' | grep -qx 'exec mongodb-0|exec --stdin|upgrade --install|'"
+check "Dashboard's user gets read and write on its own database, with the Secret's password" \
+  bash -c "grep -qF 'pwd = \"ab12cd34\"' '$root/stdin' && grep -qF 'db: \"dashboard\"' '$root/stdin'"
+check "Dashboard's password is never passed on a command line" bash -c "! grep -qF ab12cd34 '$root/calls'"
 check "the bootstrap runs the chart's script with mongosh" \
   calls_contain "$root" "kubectl exec mongodb-0 --namespace job-funnel --container mongodb -- mongosh --quiet --file /etc/job-funnel/bootstrap.js"
 rm -rf "$root"
@@ -188,6 +196,16 @@ root=$(mktemp -d)
 make_stubs "$root"
 run_deploy "$root"
 check "existing MongoDB credentials are kept" bash -c "! grep -q 'create secret generic mongodb-credentials' '$root/calls'"
+check "existing Dashboard credentials are kept" bash -c "! grep -q 'create secret generic mongodb-dashboard-credentials' '$root/calls'"
+rm -rf "$root"
+
+root=$(mktemp -d)
+make_stubs "$root"
+DASHBOARD_SECRET_MISSING=1 run_deploy "$root"
+check "Dashboard's MongoDB credentials are generated when they do not exist" \
+  calls_contain "$root" "kubectl create secret generic mongodb-dashboard-credentials --namespace job-funnel"
+check "Dashboard's user is dashboard, with a long random password" \
+  bash -c "grep -qxF DASHBOARD_USERNAME=dashboard '$root/secret' && grep -qE '^DASHBOARD_PASSWORD=[0-9a-f]{48}$' '$root/secret'"
 rm -rf "$root"
 
 # --- Catalog -------------------------------------------------------------------------------------

@@ -403,7 +403,8 @@ public sealed class Opportunity
             transition.ToStatus,
             transition.DiscardReason,
             transition.Actor,
-            voidedEarlierTransitions));
+            voidedEarlierTransitions,
+            PostingId));
     }
 
     // When the Opportunity entered the Status <paramref name="transition"/> brought it to: then,
