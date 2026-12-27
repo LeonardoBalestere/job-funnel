@@ -92,7 +92,9 @@ internal sealed class IngestionTools(
 
         // The postings without a link keep their places among the others.
         var next = 0;
-        return new SubmittedPostings([.. outcomes.Select(outcome => outcome ?? submitted[next++])]);
+        IReadOnlyList<SubmissionOutcome> all = [.. outcomes.Select(outcome => outcome ?? submitted[next++])];
+        IngestionMetrics.Record(all);
+        return new SubmittedPostings(all);
     }
 }
 

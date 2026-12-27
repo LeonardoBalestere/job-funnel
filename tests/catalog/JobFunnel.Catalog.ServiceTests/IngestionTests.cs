@@ -231,4 +231,35 @@ public class IngestionTests(CatalogService service)
         Outcomes(fits).Single()!["result"]!.GetValue<string>().ShouldBe("Cataloged");
         (await SubmitAsync(agent, Posting(NewLink()))).IsError.ShouldBe(true);
     }
+
+    [Fact]
+    public async Task Each_accepted_batch_and_its_postings_are_counted_for_the_no_ingestion_alert()
+    {
+        var tenant = Guid.NewGuid();
+        await using var agent = await service.SearchAgentAsync(tenant, builder => builder.UseSetting("Ingestion:BatchLimit", "2"));
+        var counted = new System.Collections.Concurrent.ConcurrentDictionary<string, long>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener
+        {
+            InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == "JobFunnel.Catalog.Ingestion")
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            var result = tags.ToArray().FirstOrDefault(tag => tag.Key == "result").Value;
+            counted.AddOrUpdate($"{instrument.Name}{(result is null ? "" : $":{result}")}", value, (_, total) => total + value);
+        });
+        listener.Start();
+
+        await SubmitAsync(agent, Posting(NewLink(), origin: "Manual"), Posting(NewLink()));
+        await SubmitAsync(agent, Posting(NewLink()), Posting(NewLink()), Posting(NewLink()));
+
+        counted.GetValueOrDefault("job_funnel_ingestion_batches").ShouldBe(1, "a refused batch is not ingestion");
+        counted.GetValueOrDefault("job_funnel_ingested_postings:Cataloged").ShouldBe(1);
+        counted.GetValueOrDefault("job_funnel_ingested_postings:Rejected").ShouldBe(1);
+    }
 }

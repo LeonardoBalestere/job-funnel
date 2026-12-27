@@ -13,6 +13,7 @@ using JobFunnel.Catalog.Infrastructure;
 using JobFunnel.Catalog.Infrastructure.Health;
 using JobFunnel.Catalog.Infrastructure.Telemetry;
 using JobFunnel.Hosting;
+using OpenTelemetry.Metrics;
 using Serilog;
 using Serilog.Formatting.Compact;
 
@@ -29,7 +30,8 @@ builder.Services.AddSerilog(
         .WriteToCatalogTelemetry(builder.Configuration, ServiceName),
     preserveStaticLogger: true);
 
-builder.Services.AddCatalogTelemetry(builder.Configuration, ServiceName);
+builder.Services.AddCatalogTelemetry(builder.Configuration, ServiceName)
+    .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(IngestionMetrics.MeterName));
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddIngressForwardedHeaders();
 builder.Services.AddScoped<ITenantContext, RequestTenantContext>();

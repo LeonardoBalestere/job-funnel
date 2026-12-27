@@ -141,6 +141,42 @@
           }
         }
       ]
+    },
+    {
+      "uid": "job-funnel-no-ingestion",
+      "title": "No ingestion by mid-morning",
+      "condition": "C",
+      "for": "0s",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "isPaused": true,
+      "labels": { "service": "catalog-api" },
+      "annotations": {
+        "summary": "The search agent has submitted no batch of postings in the last 13 hours",
+        "description": "From 13:00 to 22:00 UTC (10:00 to 19:00 in São Paulo), Catalog accepted no submit_postings batch in the 13 hours before: the daily search did not deliver. Check the routine's last run and its connector (deploy/README.md, The search agent's MCP server). Paused until the search routine writes to the MCP server (#53)."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "PROMETHEUS_UID",
+          "relativeTimeRange": { "from": 46800, "to": 0 },
+          "model": {
+            "refId": "A",
+            "instant": true,
+            "expr": "(sum(increase(job_funnel_ingestion_batches_total[13h])) or vector(0)) and on() (hour() >= 13 < 22)"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "A",
+            "conditions": [{ "evaluator": { "type": "lt", "params": [1] } }]
+          }
+        }
+      ]
     }
   ]
 }

@@ -122,7 +122,7 @@ To check it: call `https://<api host>/v1/opportunities`, then in Grafana Cloud's
 
 ## Alerts
 
-Four alerts reach the owner by e-mail through Grafana Alerting, as code in [`alerts/rules.json`](./alerts/rules.json):
+Five alerts reach the owner by e-mail through Grafana Alerting, as code in [`alerts/rules.json`](./alerts/rules.json):
 
 | Alert | Fires when | Resolves when |
 |---|---|---|
@@ -130,6 +130,9 @@ Four alerts reach the owner by e-mail through Grafana Alerting, as code in [`ale
 | **SQL Server backup failed** | A step of the hourly backup failed in the last 65 minutes; the alert names the step (`backup` or `upload`), the database and the exit status | An hour after the failure |
 | **No SQL Server backup for over two hours** | No upload succeeded for 2 h 10 min: catches the CronJob not running and reports that never arrive | A backup succeeds |
 | **Messages were dead-lettered** | A consuming service's dead-letter queue holds a message ([Retries and dead letters](#retries-and-dead-letters)); the alert names the queue | The queue is empty: re-driven or purged |
+| **No ingestion by mid-morning** | From 13:00 to 22:00 UTC (10:00 to 19:00 in São Paulo), Catalog accepted no `submit_postings` batch in the 13 hours before ([The search agent's MCP server](#the-search-agents-mcp-server)). **Paused** in `rules.json` until the search routine writes to the MCP server (#53): set `isPaused` to `false` then and run `apply.sh` again | A batch arrives, or 22:00 UTC passes |
+
+Catalog's API counts each accepted batch in `job_funnel_ingestion_batches` and its postings in `job_funnel_ingested_postings`, by `result` (`Cataloged`, `AlreadyKnown` or `Rejected`); in Prometheus they end in `_total`. A batch refused whole, over the size limit or the day's quota, is not counted.
 
 Each run of the backup job reports its outcome through Alloy, over OTLP/HTTP on port 4318 ([`charts/sql-server/files/report.sh`](./charts/sql-server/files/report.sh)): on success, the gauge `job_funnel_backup_last_success_timestamp_seconds`; on failure, `job_funnel_backup_failed` with the step and the status, and an `ERROR` log line in Loki under `{service_name="sql-server-backup"}`. A report that cannot be sent never fails the backup. Until Alloy is deployed, nothing reports, and the staleness alert fires once the rules exist; so apply them after Alloy.
 
@@ -151,7 +154,7 @@ It creates the folder **Job Funnel**, the e-mail contact point **Job Funnel owne
 ### Seeing, silencing and testing them
 
 - **See**: **Alerting → Alert rules**, folder Job Funnel, with each rule's state and history.
-- **Silence**: **Alerting → Silences → New silence**, with the matcher `service=funnel-api`, `service=sql-server-backup` or `service=messaging` and a duration, for planned work such as restoring the database.
+- **Silence**: **Alerting → Silences → New silence**, with the matcher `service=funnel-api`, `service=sql-server-backup`, `service=messaging` or `service=catalog-api` and a duration, for planned work such as restoring the database.
 - **Test the API alert**: edit the Synthetic Monitoring check's target to `https://<api host>/health-test`, which answers 404; within about 5 minutes the e-mail arrives. Put the target back, and the resolution e-mail follows.
 - **Test the backup alert**: run one backup of a database that does not exist, which fails its `backup` step, without retries:
 

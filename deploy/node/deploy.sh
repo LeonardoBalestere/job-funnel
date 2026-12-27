@@ -245,7 +245,7 @@ deploy_rabbitmq() {
 
   log "RabbitMQ did not become ready; its pod's last logs, then the rollback"
   kubectl logs "$RABBITMQ_RELEASE-0" --namespace "$NAMESPACE" --container rabbitmq --tail 40 || true
-  if [ "$(helm history "$RABBITMQ_RELEASE" --namespace "$NAMESPACE" --max 2 | tail -n +2 | wc -l)" -lt 2 ]; then
+  if [[ "$(helm history "$RABBITMQ_RELEASE" --namespace "$NAMESPACE" --max 2 | tail -n +2 | wc -l)" -lt 2 ]]; then
     log "RabbitMQ's first release failed; nothing to roll back to"
     return 1
   fi
@@ -256,7 +256,7 @@ deploy_rabbitmq() {
 
 # Replaces RabbitMQ's pod if it is not ready, then waits for the StatefulSet's rollout.
 wait_for_rabbitmq() {
-  if [ "$(kubectl get pod "$RABBITMQ_RELEASE-0" --namespace "$NAMESPACE" --output jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null)" != true ]; then
+  if [[ "$(kubectl get pod "$RABBITMQ_RELEASE-0" --namespace "$NAMESPACE" --output jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null)" != true ]]; then
     kubectl delete pod "$RABBITMQ_RELEASE-0" --namespace "$NAMESPACE" --ignore-not-found --wait=false
   fi
   kubectl rollout status "statefulset/$RABBITMQ_RELEASE" --namespace "$NAMESPACE" --timeout 6m
