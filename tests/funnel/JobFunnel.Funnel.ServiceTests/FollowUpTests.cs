@@ -160,4 +160,31 @@ public class FollowUpTests(FunnelService service)
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task An_opportunity_stored_before_the_entry_time_was_kept_reads_it_from_its_transitions()
+    {
+        var tenant = Opportunities.NewTenant();
+        var corrected = AppliedLongAgo(tenant);
+        corrected.MoveForward(OpportunityStatus.Interview, Opportunities.Found.AddDays(2), Actor.Owner);
+        corrected.Correct(OpportunityStatus.Applied, Opportunities.Found.AddDays(3), Actor.Owner);
+        var interviewing = AppliedLongAgo(tenant);
+        interviewing.MoveForward(OpportunityStatus.Interview, Opportunities.Found.AddDays(4), Actor.Owner);
+        var untouched = Opportunities.Register(tenant);
+        await service.ArrangeAsync(tenant, corrected, interviewing, untouched);
+        await service.ForgetStatusEnteredAtAsync(tenant, corrected, interviewing, untouched);
+        using var client = service.SignedInAs(tenant);
+
+        var items = await FunnelApi.ListAsync(client);
+
+        DateTimeOffset EnteredAt(Opportunity o) => DateOf(items.Single(i => (string?)i!["id"] == o.Id.ToString())!["statusEnteredAt"]);
+        EnteredAt(corrected).ShouldBe(Opportunities.Found.AddDays(1));
+        EnteredAt(interviewing).ShouldBe(Opportunities.Found.AddDays(4));
+        EnteredAt(untouched).ShouldBe(Opportunities.Found);
+
+        // Writing through the aggregate keeps reading it the same way.
+        using var followUp = await FunnelApi.RecordFollowUpAsync(client, corrected.Id.ToString());
+        followUp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        DateOf((await FunnelApi.FindAsync(client, corrected.Id.ToString()))["statusEnteredAt"]).ShouldBe(Opportunities.Found.AddDays(1));
+    }
 }

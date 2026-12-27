@@ -13,8 +13,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(FunnelDbContext))]
-    [Migration("20261227024206_FollowUps")]
-    partial class FollowUps
+    [Migration("20261227031708_Reminders")]
+    partial class Reminders
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -59,9 +59,6 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
 
-                    b.Property<DateTimeOffset>("StatusEnteredAt")
-                        .HasColumnType("datetimeoffset");
-
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("TenantId");
@@ -72,6 +69,10 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     b.Property<int>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("_statusEnteredAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("StatusEnteredAt");
 
                     b.ComplexProperty(typeof(Dictionary<string, object>), "Snapshot", "JobFunnel.Funnel.Domain.Opportunities.Opportunity.Snapshot#PostingSnapshot", b1 =>
                         {
@@ -217,6 +218,9 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                         .HasColumnName("TenantId");
 
                     b.Property<int>("FollowUpDays")
+                        .HasColumnType("int");
+
+                    b.Property<int>("NoResponseDays")
                         .HasColumnType("int");
 
                     b.HasKey("TenantId");

@@ -24,7 +24,21 @@ internal sealed class OpportunityQueries(FunnelDbContext db, TimeProvider time) 
     private const string ListSql = """
         SELECT o.Id, o.PostingId, o.Status, o.DiscardReason, o.Title, o.Company, o.Url, o.Location,
                o.WorkMode, o.Level, o.International, o.SalaryText, o.Channel, o.Origin, o.FitScore,
-               o.FitReason, o.PublishedAt, o.Terms, o.PostingVersion, o.AppliedAt, o.LastFollowUpAt, o.StatusEnteredAt,
+               o.FitReason, o.PublishedAt, o.Terms, o.PostingVersion, o.AppliedAt, o.LastFollowUpAt,
+               -- Null for an opportunity stored before the time was kept: read from the
+               -- transitions as the aggregate does (Opportunity.StatusEnteredAt). The latest
+               -- transition that still counts and brought it to its status other than a
+               -- correction; else the latest transition; else when it entered the funnel.
+               COALESCE(o.StatusEnteredAt,
+                   (SELECT TOP (1) t.OccurredAt
+                      FROM funnel.Transitions t
+                     WHERE t.OpportunityId = o.Id AND t.Voided = 0 AND t.ToStatus = o.Status
+                       AND NOT (t.FromStatus <> 'Discarded' AND t.ToStatus <> 'Discarded'
+                                AND CHARINDEX(',' + t.ToStatus + ',', ',New,ToApply,Applied,Interview,Offer,Accepted,')
+                                  < CHARINDEX(',' + t.FromStatus + ',', ',New,ToApply,Applied,Interview,Offer,Accepted,'))
+                     ORDER BY t.OccurredAt DESC, t.Id DESC),
+                   (SELECT MAX(t.OccurredAt) FROM funnel.Transitions t WHERE t.OpportunityId = o.Id),
+                   o.CreatedAt) AS StatusEnteredAt,
                o.CreatedAt, o.UpdatedAt, o.Version
         FROM funnel.Opportunities o
         WHERE (@AnyWorkMode = 1 OR o.WorkMode IN @WorkModes)

@@ -56,9 +56,6 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
 
-                    b.Property<DateTimeOffset>("StatusEnteredAt")
-                        .HasColumnType("datetimeoffset");
-
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("TenantId");
@@ -69,6 +66,10 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     b.Property<int>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("_statusEnteredAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("StatusEnteredAt");
 
                     b.ComplexProperty(typeof(Dictionary<string, object>), "Snapshot", "JobFunnel.Funnel.Domain.Opportunities.Opportunity.Snapshot#PostingSnapshot", b1 =>
                         {

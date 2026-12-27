@@ -12,6 +12,10 @@ public sealed class Opportunity
 
     private readonly List<Transition> _transitions = [];
 
+    // Null for an Opportunity stored before the time was kept; StatusEnteredAt then reads it from
+    // the Transitions, by the same rule.
+    private DateTimeOffset? _statusEnteredAt;
+
     private Opportunity(TenantId tenantId, string postingId, PostingSnapshot snapshot, DateTimeOffset at)
     {
         Id = Guid.CreateVersion7(at);
@@ -20,7 +24,7 @@ public sealed class Opportunity
         Snapshot = snapshot;
         Status = snapshot.Origin == Origin.Manual ? OpportunityStatus.ToApply : OpportunityStatus.New;
         CreatedAt = at;
-        StatusEnteredAt = at;
+        _statusEnteredAt = at;
         UpdatedAt = at;
         Version = 1;
     }
@@ -63,7 +67,7 @@ public sealed class Opportunity
     /// Transitions it undoes no longer count (Funnel rule 3). The Follow-up Period is measured from
     /// it (rule 6).
     /// </summary>
-    public DateTimeOffset StatusEnteredAt { get; private set; }
+    public DateTimeOffset StatusEnteredAt => _statusEnteredAt ?? EnteredFromHistory();
 
     public DateTimeOffset CreatedAt { get; private set; }
 
@@ -315,12 +319,20 @@ public sealed class Opportunity
 
     private void Record(Transition transition)
     {
-        StatusEnteredAt = IsCorrection(transition)
-            ? ReachedInSurvivingHistory(transition.ToStatus) ?? transition.OccurredAt
-            : transition.OccurredAt;
+        _statusEnteredAt = EnteredAt(transition);
         _transitions.Add(transition);
         MarkChanged(transition.OccurredAt);
     }
+
+    // When the Opportunity entered the Status <paramref name="transition"/> brought it to: then,
+    // unless it is a Correction, which returns to when that Status was reached in the Transitions
+    // that still count.
+    private DateTimeOffset EnteredAt(Transition transition) =>
+        IsCorrection(transition)
+            ? ReachedInSurvivingHistory(transition.ToStatus) ?? transition.OccurredAt
+            : transition.OccurredAt;
+
+    private DateTimeOffset EnteredFromHistory() => _transitions.Count == 0 ? CreatedAt : EnteredAt(_transitions[^1]);
 
     // A move back to an earlier Status of the funnel; reopening a discarded Opportunity is not one.
     private static bool IsCorrection(Transition transition) =>
