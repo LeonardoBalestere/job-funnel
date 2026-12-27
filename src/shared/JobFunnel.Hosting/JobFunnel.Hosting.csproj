@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What every API of the system does alike at its edge: the owner's sign-in (ADR 0009), the
+       personal site's CORS policy (ADR 0011) and the resolution of each request to a tenant
+       (ADR 0008). Each service keeps its own tenant type and data access. -->
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

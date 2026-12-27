@@ -1,9 +1,9 @@
-namespace JobFunnel.Catalog.Infrastructure.Messaging;
+namespace JobFunnel.Messaging;
 
 /// <summary>
-/// Where the broker is and as whom Funnel connects to it: the <c>RabbitMq</c> section of the
-/// configuration. Without a <see cref="Host"/>, Catalog publishes nothing and its events wait in
-/// the outbox.
+/// Where the broker is and as whom a service connects to it: the <c>RabbitMq</c> section of the
+/// configuration. Without a <see cref="Host"/>, the service publishes nothing and its events wait
+/// in its outbox.
 /// </summary>
 public sealed class RabbitMqOptions
 {

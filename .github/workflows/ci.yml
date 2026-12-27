@@ -95,6 +95,8 @@ jobs:
           dotnet tool restore
           dotnet restore
 
+      # Funnel's copy of the link normalization is left out of duplication: it goes with the
+      # provisional registration endpoint (#47), and the normalization then lives only in Catalog.
       - name: Begin analysis
         run: >
           dotnet sonarscanner begin
@@ -103,6 +105,7 @@ jobs:
           /d:sonar.host.url="https://sonarcloud.io"
           /d:sonar.token="$SONAR_TOKEN"
           /d:sonar.cs.opencover.reportsPaths="TestResults/coverage/*.opencover.*.xml"
+          /d:sonar.cpd.exclusions="src/funnel/JobFunnel.Funnel.Domain/Postings/NormalizedLink.cs,tests/funnel/JobFunnel.Funnel.UnitTests/Postings/NormalizedLinkTests.cs"
           /d:sonar.qualitygate.wait=true
 
       - name: Build

@@ -10,4 +10,12 @@
     <ProjectReference Include="..\..\..\src\funnel\JobFunnel.Funnel.Api\JobFunnel.Funnel.Api.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\shared\JobFunnel.Testing\JobFunnel.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="JobFunnel.Testing" />
+  </ItemGroup>
+
 </Project>

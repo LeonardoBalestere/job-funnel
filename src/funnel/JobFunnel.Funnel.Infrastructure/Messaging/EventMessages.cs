@@ -18,7 +18,7 @@ public static class EventMessages
     /// <summary>
     /// The topic exchange every service publishes its domain events to.
     /// </summary>
-    public const string Exchange = "job-funnel.events";
+    public const string Exchange = JobFunnel.Messaging.MessageNames.Exchange;
 
     public const string OpportunityStatusChangedType = "OpportunityStatusChanged";
 

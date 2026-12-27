@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\JobFunnel.Funnel.Infrastructure\JobFunnel.Funnel.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\shared\JobFunnel.Hosting\JobFunnel.Hosting.csproj" />
   </ItemGroup>
 
 </Project>

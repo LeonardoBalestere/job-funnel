@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- Helpers the service tests share: libraries, not test projects, so tests/Directory.Build.props
+       is skipped. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../../'))" />
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

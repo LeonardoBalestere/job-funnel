@@ -6,6 +6,8 @@ WORKDIR /src
 
 # Project files first, so the restore layer is reused while only source code changes.
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props ./
+COPY src/shared/JobFunnel.Hosting/JobFunnel.Hosting.csproj src/shared/JobFunnel.Hosting/
+COPY src/shared/JobFunnel.Messaging/JobFunnel.Messaging.csproj src/shared/JobFunnel.Messaging/
 COPY src/catalog/JobFunnel.Catalog.Domain/JobFunnel.Catalog.Domain.csproj src/catalog/JobFunnel.Catalog.Domain/
 COPY src/catalog/JobFunnel.Catalog.Application/JobFunnel.Catalog.Application.csproj src/catalog/JobFunnel.Catalog.Application/
 COPY src/catalog/JobFunnel.Catalog.Infrastructure/JobFunnel.Catalog.Infrastructure.csproj src/catalog/JobFunnel.Catalog.Infrastructure/
@@ -14,6 +16,7 @@ RUN dotnet restore src/catalog/JobFunnel.Catalog.Worker/JobFunnel.Catalog.Worker
 
 # The analyzer settings, as in CI.
 COPY .editorconfig ./
+COPY src/shared/ src/shared/
 COPY src/catalog/ src/catalog/
 RUN dotnet publish src/catalog/JobFunnel.Catalog.Worker/JobFunnel.Catalog.Worker.csproj \
     --no-restore --configuration Release --output /app -p:UseAppHost=false

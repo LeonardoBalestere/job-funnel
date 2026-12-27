@@ -13,6 +13,10 @@
     <Project Path="src/funnel/JobFunnel.Funnel.Domain/JobFunnel.Funnel.Domain.csproj" />
     <Project Path="src/funnel/JobFunnel.Funnel.Infrastructure/JobFunnel.Funnel.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/shared/">
+    <Project Path="src/shared/JobFunnel.Hosting/JobFunnel.Hosting.csproj" />
+    <Project Path="src/shared/JobFunnel.Messaging/JobFunnel.Messaging.csproj" />
+  </Folder>
   <Folder Name="/tests/" />
   <Folder Name="/tests/catalog/">
     <Project Path="tests/catalog/JobFunnel.Catalog.ArchitectureTests/JobFunnel.Catalog.ArchitectureTests.csproj" />
@@ -23,5 +27,8 @@
     <Project Path="tests/funnel/JobFunnel.Funnel.ArchitectureTests/JobFunnel.Funnel.ArchitectureTests.csproj" />
     <Project Path="tests/funnel/JobFunnel.Funnel.ServiceTests/JobFunnel.Funnel.ServiceTests.csproj" />
     <Project Path="tests/funnel/JobFunnel.Funnel.UnitTests/JobFunnel.Funnel.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/shared/">
+    <Project Path="tests/shared/JobFunnel.Testing/JobFunnel.Testing.csproj" />
   </Folder>
 </Solution>

@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\JobFunnel.Funnel.Application\JobFunnel.Funnel.Application.csproj" />
+    <ProjectReference Include="..\..\shared\JobFunnel.Messaging\JobFunnel.Messaging.csproj" />
   </ItemGroup>
 
 </Project>

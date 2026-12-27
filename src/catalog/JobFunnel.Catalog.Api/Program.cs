@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using JobFunnel.Catalog.Api.Identity;
 using JobFunnel.Catalog.Api.Postings;
 using JobFunnel.Catalog.Api.Tenancy;
 using JobFunnel.Catalog.Application.Postings;
@@ -7,6 +6,7 @@ using JobFunnel.Catalog.Application.Tenancy;
 using JobFunnel.Catalog.Infrastructure;
 using JobFunnel.Catalog.Infrastructure.Health;
 using JobFunnel.Catalog.Infrastructure.Telemetry;
+using JobFunnel.Hosting;
 using Serilog;
 using Serilog.Formatting.Compact;
 

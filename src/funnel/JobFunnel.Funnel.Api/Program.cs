@@ -12,6 +12,7 @@ using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Infrastructure;
 using JobFunnel.Funnel.Infrastructure.Messaging;
 using JobFunnel.Funnel.Infrastructure.Persistence;
+using JobFunnel.Hosting;
 using Serilog;
 using Serilog.Formatting.Compact;
 
@@ -31,7 +32,12 @@ builder.Services.AddFunnelTelemetry(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TenantScope>();
 builder.Services.AddScoped<ITenantContext>(provider => provider.GetRequiredService<TenantScope>());
-builder.Services.AddOwnerSignIn(builder.Configuration, builder.Environment);
+builder.Services.AddOwnerSignIn(
+    builder.Configuration,
+    builder.Environment,
+    DevelopmentSignIn.IsEnabled(builder.Configuration, builder.Environment)
+        ? (DevelopmentSignIn.Issuer, DevelopmentSignIn.SigningKey)
+        : null);
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
