@@ -92,8 +92,8 @@ resource "aws_cognito_user" "owner" {
 locals {
   cognito_issuer = "https://cognito-idp.${var.region}.amazonaws.com/${aws_cognito_user_pool.owner.id}"
 
-  # Funnel's configuration for sign-in, written where the deployment reads the service's
-  # parameters (deploy/README.md). None is secret.
+  # The configuration for sign-in of every API that the owner signs in to, written where the
+  # deployment reads each service's parameters (deploy/README.md). None is secret.
   funnel_identity_parameters = {
     Authentication__Authority = local.cognito_issuer
     Authentication__ClientId  = aws_cognito_user_pool_client.web.id
@@ -106,6 +106,15 @@ resource "aws_ssm_parameter" "funnel_identity" {
   for_each = local.funnel_identity_parameters
 
   name  = "/job-funnel/funnel-api/${each.key}"
+  type  = "String"
+  value = each.value
+}
+
+# Catalog's API checks the same tokens, of the same owner, as Funnel's.
+resource "aws_ssm_parameter" "catalog_identity" {
+  for_each = local.funnel_identity_parameters
+
+  name  = "/job-funnel/catalog-api/${each.key}"
   type  = "String"
   value = each.value
 }

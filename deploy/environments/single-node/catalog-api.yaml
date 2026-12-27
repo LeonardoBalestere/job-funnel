@@ -1,0 +1,29 @@
+# Catalog's API on the single-node k3s cluster (ADR 0010). The deployment adds the image, the host and the
+# secrets' checksum.
+ingress:
+  # k3s's bundled ingress controller, listening on the node's ports 80 and 443.
+  className: traefik
+  # The Funnel API's certificate for the same host (funnel-api.yaml).
+  tlsSecretName: funnel-api-tls
+  httpsOnly: true
+
+secrets:
+  # Created by the deployment from the parameters under /job-funnel/catalog-api.
+  name: catalog-api-parameters
+
+env:
+  # Traces, metrics and logs go to Alloy in the same namespace (alloy.yaml), which forwards them to
+  # Grafana Cloud. Until Alloy is deployed, they are dropped.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=single-node,service.namespace=job-funnel
+
+database:
+  # The replica set of this cluster (mongodb.yaml), with Catalog's user, which the deployment
+  # generates.
+  host: mongodb
+  credentialsSecret: mongodb-credentials
+
+messaging:
+  # The broker of this cluster (rabbitmq.yaml), with the credentials the deployment generates.
+  host: rabbitmq
+  credentialsSecret: rabbitmq-credentials

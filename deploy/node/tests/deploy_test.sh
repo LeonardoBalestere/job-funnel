@@ -14,6 +14,7 @@ make_stubs() {
   echo '[{"Name": "/job-funnel/sql-server/MSSQL_SA_PASSWORD", "Value": "sa p4ssword"}]' >"$root/parameters/sql-server.json"
   echo '[]' >"$root/parameters/funnel-api.json"
   echo '[]' >"$root/parameters/alloy.json"
+  echo '[]' >"$root/parameters/catalog-api.json"
 
   cat >"$root/bin/aws" <<STUB
 #!/bin/bash
@@ -36,6 +37,7 @@ case "\$*" in
     done
     echo "kind: Secret" ;;
   "get secret rabbitmq-credentials --namespace job-funnel") [ -z "\${RABBITMQ_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
+  "get secret mongodb-credentials --namespace job-funnel") [ -z "\${MONGODB_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
   "get secret"*) echo '{"A":"Yg=="}' ;;
   apply*) cat >/dev/null ;;
 esac
@@ -56,7 +58,7 @@ STUB
 run_deploy() {
   local root=$1
   PATH="$root/bin:/usr/bin:/bin" \
-    RELEASE=funnel-api ENVIRONMENT=single-node \
+    RELEASE="${DEPLOYED_RELEASE:-funnel-api}" ENVIRONMENT=single-node \
     IMAGE_REPOSITORY=111122223333.dkr.ecr.us-east-1.amazonaws.com/job-funnel/funnel-api \
     IMAGE_TAG=0123abc API_HOSTNAME=api.example.com AWS_REGION=us-east-1 \
     "$SCRIPT" >"$root/output" 2>&1
@@ -104,8 +106,8 @@ check "a failed rollout is rolled back and waited for" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -F -- '--atomic' | grep -qF -- '--wait'"
 check "a changed secret restarts the pods" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -qE -- '--set-string secrets.checksum=[0-9a-f]{64}'"
-check "cert-manager, the issuer, SQL Server and RabbitMQ are deployed before the service" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq funnel-api '"
+check "cert-manager, the issuer, SQL Server, RabbitMQ and MongoDB are deployed before the service" \
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq mongodb funnel-api '"
 check "SQL Server's secrets are read from its own path" \
   calls_contain "$root" "aws ssm get-parameters-by-path --path /job-funnel/sql-server --with-decryption"
 check "SQL Server's password becomes a key of its own secret" \
@@ -141,6 +143,49 @@ run_deploy "$root"
 check "existing RabbitMQ credentials are kept" bash -c "! grep -q 'create secret generic rabbitmq-credentials' '$root/calls'"
 rm -rf "$root"
 
+# --- MongoDB -------------------------------------------------------------------------------------
+root=$(mktemp -d)
+make_stubs "$root"
+MONGODB_SECRET_MISSING=1 run_deploy "$root"
+status=$?
+check "a first deployment of MongoDB succeeds" test "$status" -eq 0
+check "MongoDB's credentials are generated when they do not exist" \
+  calls_contain "$root" "kubectl create secret generic mongodb-credentials --namespace job-funnel"
+check "its root user is root, and Catalog's user is catalog" \
+  bash -c "grep -qxF MONGO_INITDB_ROOT_USERNAME=root '$root/secret' && grep -qxF CATALOG_USERNAME=catalog '$root/secret'"
+check "its passwords are long and random" \
+  bash -c "grep -qE '^MONGO_INITDB_ROOT_PASSWORD=[0-9a-f]{48}$' '$root/secret' && grep -qE '^CATALOG_PASSWORD=[0-9a-f]{48}$' '$root/secret'"
+check "its key file is long, random and in MongoDB's alphabet" grep -qE "^keyfile=[0-9a-f]{96}$" "$root/secret"
+check "the passwords are never passed on a command line" \
+  bash -c "! grep -qF \"\$(sed -n 's/^CATALOG_PASSWORD=//p' '$root/secret')\" '$root/calls' && ! grep -qF \"\$(sed -n 's/^MONGO_INITDB_ROOT_PASSWORD=//p' '$root/secret')\" '$root/calls'"
+check "MongoDB is deployed with this environment's values and waited for" \
+  bash -c "grep '^helm upgrade --install mongodb ' '$root/calls' | grep -F 'environments/single-node/mongodb.yaml' | grep -F -- '--atomic' | grep -qF -- '--wait'"
+check "a changed secret restarts MongoDB" \
+  bash -c "grep '^helm upgrade --install mongodb ' '$root/calls' | grep -qE -- '--set-string credentials.checksum=[0-9a-f]{64}'"
+check "the replica set is bootstrapped in the pod, after MongoDB is deployed and before the service" \
+  bash -c "grep -n '^helm upgrade --install mongodb \\|^kubectl exec mongodb-0 \\|^helm upgrade --install funnel-api ' '$root/calls' | cut -d' ' -f1,2,3 | cut -d: -f2 | tr '\n' '|' | grep -qx 'helm upgrade --install|kubectl exec mongodb-0|helm upgrade --install|'"
+check "the bootstrap runs the chart's script with mongosh" \
+  calls_contain "$root" "kubectl exec mongodb-0 --namespace job-funnel --container mongodb -- mongosh --quiet --file /etc/job-funnel/bootstrap.js"
+rm -rf "$root"
+
+root=$(mktemp -d)
+make_stubs "$root"
+run_deploy "$root"
+check "existing MongoDB credentials are kept" bash -c "! grep -q 'create secret generic mongodb-credentials' '$root/calls'"
+rm -rf "$root"
+
+# --- Catalog -------------------------------------------------------------------------------------
+root=$(mktemp -d)
+make_stubs "$root"
+DEPLOYED_RELEASE=catalog-api run_deploy "$root"
+status=$?
+check "a deployment of Catalog's API succeeds" test "$status" -eq 0
+check "Catalog's API is deployed from its chart, with its own parameters, after the data stores" \
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq mongodb catalog-api '"
+check "Catalog's parameters are read from its own path" \
+  calls_contain "$root" "aws ssm get-parameters-by-path --path /job-funnel/catalog-api --with-decryption"
+rm -rf "$root"
+
 # --- Alloy, once Grafana Cloud's parameters are in the store ------------------------------------
 root=$(mktemp -d)
 make_stubs "$root"
@@ -155,7 +200,7 @@ run_deploy "$root"
 status=$?
 check "a deployment with Alloy succeeds" test "$status" -eq 0
 check "Alloy is deployed before SQL Server and the service" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform alloy sql-server rabbitmq funnel-api '"
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform alloy sql-server rabbitmq mongodb funnel-api '"
 check "Alloy is deployed from Grafana's chart at a fixed version, with this environment's values" \
   bash -c "grep '^helm upgrade --install alloy alloy ' '$root/calls' | grep -F -- '--repo https://grafana.github.io/helm-charts' | grep -F -- '--version 1.' | grep -qF 'environments/single-node/alloy.yaml'"
 check "Grafana Cloud's token becomes a key of Alloy's secret" grep -qxF "GRAFANA_CLOUD_API_TOKEN=glc_t0ken" "$root/secret"

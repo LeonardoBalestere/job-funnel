@@ -1,0 +1,33 @@
+suite: single-node environment
+values:
+  - ../../../environments/single-node/catalog-api.yaml
+set:
+  image.repository: registry.example/catalog-api
+  image.tag: abc123
+  ingress.host: api.example.com
+release:
+  name: catalog-api
+  namespace: job-funnel
+tests:
+  - it: serves HTTPS only, with the Funnel API's certificate for the host
+    template: templates/ingress.yaml
+    asserts:
+      - equal:
+          path: spec.tls[0].secretName
+          value: funnel-api-tls
+      - equal:
+          path: metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"]
+          value: websecure
+
+  - it: uses the cluster's MongoDB, RabbitMQ and Alloy
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: RabbitMq__Host, value: rabbitmq }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4317" }
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content: { secretRef: { name: catalog-api-parameters } }

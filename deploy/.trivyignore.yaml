@@ -15,3 +15,10 @@ misconfigurations:
       Alloy's configuration names the attribute `password` of its Grafana Cloud credentials, whose
       value it reads from the environment, from the Secret alloy-parameters
       (deploy/environments/single-node/alloy.yaml). The ConfigMap holds no secret.
+  - id: KSV-0109
+    paths:
+      - mongodb.yaml
+    statement: >-
+      The bootstrap script creates Catalog's user with `pwd: process.env.CATALOG_PASSWORD`, read from
+      the pod's environment, from the Secret mongodb-credentials
+      (deploy/charts/mongodb/templates/configmap.yaml). The ConfigMap holds no secret.

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="NetArchTest.Rules" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\catalog\JobFunnel.Catalog.Api\JobFunnel.Catalog.Api.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -14,7 +14,7 @@
 # The service's secrets are the parameters under /job-funnel/<release>/: each becomes an
 # environment variable named after the last part of the parameter's name. The data stores the
 # service uses are deployed before it, each with its own parameters under /job-funnel/<store>/;
-# RabbitMQ's credentials are generated on the node instead.
+# RabbitMQ's and MongoDB's credentials are generated on the node instead.
 set -Eeuo pipefail
 
 : "${RELEASE:?}" "${ENVIRONMENT:?}" "${IMAGE_REPOSITORY:?}" "${IMAGE_TAG:?}" "${API_HOSTNAME:?}" "${AWS_REGION:?}"
@@ -35,6 +35,11 @@ RABBITMQ_RELEASE=rabbitmq
 # and lives only in this Secret, on the data volume with the broker's own data.
 RABBITMQ_CREDENTIALS=rabbitmq-credentials
 RABBITMQ_USER=job-funnel
+# MongoDB, a replica set of one member. Its root user, the replica set's key file and Catalog's
+# user are generated on the node, once, as RabbitMQ's credentials.
+MONGODB_RELEASE=mongodb
+MONGODB_CREDENTIALS=mongodb-credentials
+MONGODB_CATALOG_USER=catalog
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
@@ -231,6 +236,46 @@ deploy_rabbitmq() {
     --atomic --wait --timeout 10m --history-max 5
 }
 
+# Creates MongoDB's credentials the first time; afterwards they are left as they are, since MongoDB
+# creates its root user only on its first start, and the bootstrap creates Catalog's user only
+# once. Hexadecimal, so they need no escaping in a connection string and suit a key file.
+ensure_mongodb_credentials() {
+  if kubectl get secret "$MONGODB_CREDENTIALS" --namespace "$NAMESPACE" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "generating MongoDB's credentials"
+  local dir
+  dir=$(mktemp -d)
+  chmod 700 "$dir"
+  printf '%s' root >"$dir/MONGO_INITDB_ROOT_USERNAME"
+  printf '%s' "$MONGODB_CATALOG_USER" >"$dir/CATALOG_USERNAME"
+  python3 -c '
+import secrets, sys
+directory = sys.argv[1]
+for key, size in (("MONGO_INITDB_ROOT_PASSWORD", 24), ("CATALOG_PASSWORD", 24), ("keyfile", 48)):
+    with open(f"{directory}/{key}", "w") as file:
+        file.write(secrets.token_hex(size))
+' "$dir"
+  kubectl create secret generic "$MONGODB_CREDENTIALS" --namespace "$NAMESPACE" --from-file="$dir" \
+    --dry-run=client --output yaml | apply
+  rm -rf "$dir"
+}
+
+# MongoDB, on its persistent volume. Unchanged, it is a no-op; changed, the one pod is replaced.
+# Then the bootstrap in the pod (charts/mongodb/templates/configmap.yaml) initiates the replica
+# set the first time and creates Catalog's user; each step is a no-op once done.
+deploy_mongodb() {
+  ensure_mongodb_credentials
+  log "deploying MongoDB"
+  helm upgrade --install "$MONGODB_RELEASE" "$DEPLOY_DIR/charts/$MONGODB_RELEASE" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$MONGODB_RELEASE.yaml" \
+    --set-string "credentials.checksum=$(kubectl get secret "$MONGODB_CREDENTIALS" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1)" \
+    --atomic --wait --timeout 10m --history-max 5
+  kubectl exec "$MONGODB_RELEASE-0" --namespace "$NAMESPACE" --container mongodb -- \
+    mongosh --quiet --file /etc/job-funnel/bootstrap.js
+}
+
 deploy_service() {
   sync_secrets "$RELEASE"
   log "deploying $RELEASE at $IMAGE_TAG"
@@ -256,5 +301,6 @@ kubectl create namespace "$NAMESPACE" --dry-run=client --output yaml | apply
 deploy_alloy
 deploy_sql_server
 deploy_rabbitmq
+deploy_mongodb
 deploy_service
 log "deployed $RELEASE at $IMAGE_TAG"

@@ -1,0 +1,92 @@
+suite: statefulset
+templates:
+  - templates/statefulset.yaml
+  - templates/configmap.yaml
+set:
+  credentials.secretName: mongodb-credentials
+release:
+  name: mongodb
+  namespace: job-funnel
+tests:
+  - it: refuses to render without the credentials' Secret
+    template: templates/statefulset.yaml
+    set:
+      credentials.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: credentials.secretName is required
+
+  - it: runs the pinned image, the one the service tests use
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: mongo:8.0.40-noble
+
+  - it: runs as a replica set with a key file, and caps WiredTiger's cache below its limit
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [--replSet, rs0, --bind_ip_all, --keyFile, /keyfile/keyfile, --wiredTigerCacheSizeGB, "0.5"]
+
+  - it: is limited to 1024 MiB, requested in full, the budget of deploy/recovery.md
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 1024Mi
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 1024Mi
+
+  - it: copies the key file readable by its owner only, as mongod requires
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value: [install, -m, "0400", /secret/keyfile, /keyfile/keyfile]
+
+  - it: creates its root user from the credentials' Secret
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MONGO_INITDB_ROOT_PASSWORD
+            valueFrom: { secretKeyRef: { name: mongodb-credentials, key: MONGO_INITDB_ROOT_PASSWORD } }
+
+  - it: names its member by the pod's stable name, which other pods resolve
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: MONGODB_MEMBER_HOST, value: mongodb-0.mongodb.job-funnel.svc.cluster.local:27017 }
+
+  - it: runs as the image's user, on a read-only root file system
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 999
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+
+  - it: restarts when its bootstrap or its credentials change
+    template: templates/statefulset.yaml
+    set:
+      credentials.checksum: abc
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["job-funnel/config-checksum"]
+      - equal:
+          path: spec.template.metadata.annotations["job-funnel/secrets-checksum"]
+          value: abc
+
+  - it: keeps its data when the release is deleted
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.persistentVolumeClaimRetentionPolicy.whenDeleted
+          value: Retain

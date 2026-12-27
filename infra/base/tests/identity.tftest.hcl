@@ -88,6 +88,20 @@ run "funnel_trusts_the_pool_and_the_personal_site" {
   }
 }
 
+run "catalog_trusts_the_same_pool_and_owner_as_funnel" {
+  command = plan
+
+  assert {
+    condition     = { for k, p in aws_ssm_parameter.catalog_identity : k => p.value } == { for k, p in aws_ssm_parameter.funnel_identity : k => p.value }
+    error_message = "Catalog must check the same tokens, of the same owner, as Funnel."
+  }
+
+  assert {
+    condition     = alltrue([for p in aws_ssm_parameter.catalog_identity : startswith(p.name, "/job-funnel/catalog-api/")])
+    error_message = "The parameters must be where the deployment reads Catalog's API's."
+  }
+}
+
 run "the_personal_site_is_an_https_origin" {
   command = plan
 
