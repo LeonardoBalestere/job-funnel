@@ -1,0 +1,24 @@
+suite: single-node environment
+values:
+  - ../../../environments/single-node/redis.yaml
+release:
+  name: redis
+  namespace: job-funnel
+tests:
+  - it: is reachable in the namespace as redis, where Dashboard connects
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: redis
+      - equal:
+          path: spec.ports[0].port
+          value: 6379
+  - it: uses the credentials the deployment generates
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REDIS_PASSWORD
+            valueFrom: { secretKeyRef: { name: redis-credentials, key: REDIS_PASSWORD } }

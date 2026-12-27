@@ -53,7 +53,7 @@ jobs:
       # entry point just far enough to describe its endpoints; it needs no database.
       - name: Generate the OpenAPI documents
         run: |
-          for api in src/funnel/JobFunnel.Funnel.Api src/catalog/JobFunnel.Catalog.Api; do
+          for api in src/funnel/JobFunnel.Funnel.Api src/catalog/JobFunnel.Catalog.Api src/dashboard/JobFunnel.Dashboard.Api; do
             dotnet build "$api" --no-restore --configuration Release \
               -p:OpenApiGenerateDocuments=true -p:OpenApiDocumentsDirectory="$RUNNER_TEMP/openapi"
           done
@@ -70,6 +70,13 @@ jobs:
         with:
           name: openapi-catalog-v1
           path: ${{ runner.temp }}/openapi/catalog.json
+          if-no-files-found: error
+
+      - name: Publish the Dashboard OpenAPI document
+        uses: actions/upload-artifact@v7
+        with:
+          name: openapi-dashboard-v1
+          path: ${{ runner.temp }}/openapi/dashboard.json
           if-no-files-found: error
 
   # A separate job, because the SonarQube scanner turns off warnings-as-errors for the build it wraps.
@@ -175,6 +182,7 @@ jobs:
             --set backup.region=us-east-1
           helm lint --strict charts/rabbitmq --values environments/single-node/rabbitmq.yaml
           helm lint --strict charts/mongodb --values environments/single-node/mongodb.yaml
+          helm lint --strict charts/redis --values environments/single-node/redis.yaml
           for chart in catalog-api catalog-worker dashboard-api; do
             helm lint --strict "charts/$chart" --values "environments/single-node/$chart.yaml" \
               --set "image.repository=registry.example/$chart,image.tag=test,ingress.host=api.example.com"
@@ -182,7 +190,7 @@ jobs:
 
       - name: Test the charts
         working-directory: deploy
-        run: helm unittest charts/funnel-api charts/platform charts/sql-server charts/rabbitmq charts/mongodb charts/catalog-api charts/catalog-worker charts/dashboard-api
+        run: helm unittest charts/funnel-api charts/platform charts/sql-server charts/rabbitmq charts/mongodb charts/catalog-api charts/catalog-worker charts/dashboard-api charts/redis
 
       # Renders the single-node environment as it is deployed, for the schema check and Trivy.
       - name: Render the single-node environment
@@ -204,6 +212,9 @@ jobs:
           helm template mongodb charts/mongodb --namespace job-funnel \
             --values environments/single-node/mongodb.yaml --set credentials.checksum=test \
             >"$RUNNER_TEMP/rendered/mongodb.yaml"
+          helm template redis charts/redis --namespace job-funnel \
+            --values environments/single-node/redis.yaml --set credentials.checksum=test \
+            >"$RUNNER_TEMP/rendered/redis.yaml"
           for chart in catalog-api catalog-worker dashboard-api; do
             helm template "$chart" "charts/$chart" --namespace job-funnel \
               --values "environments/single-node/$chart.yaml" \

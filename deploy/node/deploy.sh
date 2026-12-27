@@ -44,6 +44,9 @@ MONGODB_CATALOG_USER=catalog
 # adding a key there would restart it. Generated on the node, once, as the others.
 MONGODB_DASHBOARD_CREDENTIALS=mongodb-dashboard-credentials
 MONGODB_DASHBOARD_USER=dashboard
+# Redis, Dashboard's cache. Its password is generated on the node, once, as RabbitMQ's.
+REDIS_RELEASE=redis
+REDIS_CREDENTIALS=redis-credentials
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VALUES_DIR="$DEPLOY_DIR/environments/$ENVIRONMENT"
@@ -340,6 +343,33 @@ ensure_mongodb_dashboard_user() {
       mongosh --quiet --file /dev/stdin
 }
 
+# Creates Redis's password the first time; afterwards it is left as it is.
+ensure_redis_credentials() {
+  if kubectl get secret "$REDIS_CREDENTIALS" --namespace "$NAMESPACE" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "generating Redis's credentials"
+  local dir
+  dir=$(mktemp -d)
+  chmod 700 "$dir"
+  python3 -c 'import secrets, sys; open(sys.argv[1], "w").write(secrets.token_hex(24))' "$dir/REDIS_PASSWORD"
+  kubectl create secret generic "$REDIS_CREDENTIALS" --namespace "$NAMESPACE" --from-file="$dir" \
+    --dry-run=client --output yaml | apply
+  rm -rf "$dir"
+}
+
+# Redis keeps nothing on disk, so a changed chart or image replaces its pod with an empty cache;
+# Dashboard computes from MongoDB meanwhile.
+deploy_redis() {
+  ensure_redis_credentials
+  log "deploying Redis"
+  helm upgrade --install "$REDIS_RELEASE" "$DEPLOY_DIR/charts/$REDIS_RELEASE" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$REDIS_RELEASE.yaml" \
+    --set-string "credentials.checksum=$(kubectl get secret "$REDIS_CREDENTIALS" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1)" \
+    --atomic --wait --timeout 5m --history-max 5
+}
+
 deploy_service() {
   sync_secrets "$RELEASE"
   log "deploying $RELEASE at $IMAGE_TAG"
@@ -366,5 +396,6 @@ deploy_alloy
 deploy_sql_server
 deploy_rabbitmq
 deploy_mongodb
+deploy_redis
 deploy_service
 log "deployed $RELEASE at $IMAGE_TAG"

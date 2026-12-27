@@ -82,6 +82,18 @@ spec:
                   name: {{ $credentials }}
                   key: RABBITMQ_DEFAULT_PASS
             {{- end }}
+            {{- with .Values.cache.host }}
+            {{- $credentials := required "cache.credentialsSecret is required with cache.host" $.Values.cache.credentialsSecret }}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $credentials }}
+                  key: REDIS_PASSWORD
+            # The password is hexadecimal, so it needs no escaping. A client that cannot connect
+            # keeps trying in the background, and Dashboard computes meanwhile.
+            - name: ConnectionStrings__Redis
+              value: {{ printf "%s:6379,password=$(REDIS_PASSWORD),abortConnect=false" . | quote }}
+            {{- end }}
           {{- with .Values.secrets.name }}
           envFrom:
             - secretRef:

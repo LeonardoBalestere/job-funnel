@@ -75,6 +75,11 @@ public sealed record Timeline
     public string? DiscardReason { get; init; }
 
     /// <summary>
+    /// When the Opportunity was discarded, while it is.
+    /// </summary>
+    public DateTimeOffset? DiscardedAt { get; init; }
+
+    /// <summary>
     /// The Statuses reached, in funnel order, without those voided by a Correction.
     /// </summary>
     public IReadOnlyList<StageReached> StagesReached { get; init; } = [];
@@ -135,12 +140,12 @@ public sealed record Timeline
 
         if (change.To == Status.Discarded)
         {
-            return updated with { CurrentStatus = Status.Discarded, DiscardReason = change.DiscardReason, StagesReached = stages };
+            return updated with { CurrentStatus = Status.Discarded, DiscardReason = change.DiscardReason, DiscardedAt = change.OccurredAt, StagesReached = stages };
         }
 
         if (change.From == Status.Discarded)
         {
-            return updated with { CurrentStatus = change.To, DiscardReason = null, StagesReached = stages };
+            return updated with { CurrentStatus = change.To, DiscardReason = null, DiscardedAt = null, StagesReached = stages };
         }
 
         if (change.To < change.From || change.VoidedEarlierTransitions)

@@ -86,6 +86,8 @@ internal sealed class TimelineDocument
 
     public string? DiscardReason { get; set; }
 
+    public DateTime? DiscardedAt { get; set; }
+
     public List<StageDocument> StagesReached { get; set; } = [];
 
     public List<TermDocument> Terms { get; set; } = [];
@@ -109,6 +111,7 @@ internal sealed class TimelineDocument
         AppliedAt = timeline.AppliedAt?.UtcDateTime,
         CurrentStatus = timeline.CurrentStatus,
         DiscardReason = timeline.DiscardReason,
+        DiscardedAt = timeline.DiscardedAt?.UtcDateTime,
         StagesReached = [.. timeline.StagesReached.Select(s => new StageDocument { Status = s.Status, At = s.At.UtcDateTime })],
         Terms = [.. timeline.Terms.Select(t => new TermDocument { TermId = t.TermId, RequirementLevel = t.RequirementLevel })],
         OpportunityVersion = timeline.OpportunityVersion,
@@ -129,6 +132,7 @@ internal sealed class TimelineDocument
         AppliedAt = Utc(AppliedAt),
         CurrentStatus = CurrentStatus,
         DiscardReason = DiscardReason,
+        DiscardedAt = Utc(DiscardedAt),
         StagesReached = [.. StagesReached.Select(s => new StageReached(s.Status, Utc(s.At)!.Value))],
         Terms = [.. Terms.Select(t => new TimelineTerm(t.TermId, t.RequirementLevel))],
         OpportunityVersion = OpportunityVersion,

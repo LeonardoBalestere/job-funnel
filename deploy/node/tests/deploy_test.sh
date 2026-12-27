@@ -38,6 +38,7 @@ case "\$*" in
     echo "kind: Secret" ;;
   "get secret rabbitmq-credentials --namespace job-funnel") [ -z "\${RABBITMQ_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
   "get secret mongodb-credentials --namespace job-funnel") [ -z "\${MONGODB_SECRET_MISSING:-}" ] || exit 1; echo '{"A":"Yg=="}' ;;
+  "get secret redis-credentials --namespace job-funnel") [ -z "\${REDIS_SECRET_MISSING:-}" ] || exit 1 ;;
   "get secret mongodb-dashboard-credentials --namespace job-funnel") [ -z "\${DASHBOARD_SECRET_MISSING:-}" ] || exit 1 ;;
   "get secret mongodb-dashboard-credentials --namespace job-funnel --output jsonpath="*) printf 'ab12cd34' | base64 ;;
   "get secret"*) echo '{"A":"Yg=="}' ;;
@@ -114,8 +115,8 @@ check "a failed rollout is rolled back and waited for" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -F -- '--atomic' | grep -qF -- '--wait'"
 check "a changed secret restarts the pods" \
   bash -c "grep '^helm upgrade --install funnel-api ' '$root/calls' | grep -qE -- '--set-string secrets.checksum=[0-9a-f]{64}'"
-check "cert-manager, the issuer, SQL Server, RabbitMQ and MongoDB are deployed before the service" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq mongodb funnel-api '"
+check "cert-manager, the issuer, SQL Server, RabbitMQ, MongoDB and Redis are deployed before the service" \
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq mongodb redis funnel-api '"
 check "SQL Server's secrets are read from its own path" \
   calls_contain "$root" "aws ssm get-parameters-by-path --path /job-funnel/sql-server --with-decryption"
 check "SQL Server's password becomes a key of its own secret" \
@@ -160,6 +161,26 @@ root=$(mktemp -d)
 make_stubs "$root"
 RABBITMQ_READY=1 run_deploy "$root"
 check "a ready RabbitMQ pod is left for the StatefulSet to replace" bash -c "! grep -q '^kubectl delete pod rabbitmq-0' '$root/calls'"
+rm -rf "$root"
+
+# --- Redis ---------------------------------------------------------------------------------------
+root=$(mktemp -d)
+make_stubs "$root"
+REDIS_SECRET_MISSING=1 run_deploy "$root"
+status=$?
+check "a first deployment of Redis succeeds" test "$status" -eq 0
+check "Redis's password is generated when it does not exist, long and random" \
+  bash -c "grep -q 'kubectl create secret generic redis-credentials --namespace job-funnel' '$root/calls' && grep -qE '^REDIS_PASSWORD=[0-9a-f]{48}$' '$root/secret'"
+check "Redis's password is never passed on a command line" \
+  bash -c "! grep -qF \"\$(sed -n 's/^REDIS_PASSWORD=//p' '$root/secret')\" '$root/calls'"
+check "Redis is deployed with this environment's values, its secret's checksum, and waited for" \
+  bash -c "grep '^helm upgrade --install redis ' '$root/calls' | grep -F 'environments/single-node/redis.yaml' | grep -E -- '--set-string credentials.checksum=[0-9a-f]{64}' | grep -F -- '--atomic' | grep -qF -- '--wait'"
+rm -rf "$root"
+
+root=$(mktemp -d)
+make_stubs "$root"
+run_deploy "$root"
+check "an existing Redis password is kept" bash -c "! grep -q 'create secret generic redis-credentials' '$root/calls'"
 rm -rf "$root"
 
 # --- MongoDB -------------------------------------------------------------------------------------
@@ -215,7 +236,7 @@ DEPLOYED_RELEASE=catalog-api run_deploy "$root"
 status=$?
 check "a deployment of Catalog's API succeeds" test "$status" -eq 0
 check "Catalog's API is deployed from its chart, with its own parameters, after the data stores" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq mongodb catalog-api '"
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform sql-server rabbitmq mongodb redis catalog-api '"
 check "Catalog's parameters are read from its own path" \
   calls_contain "$root" "aws ssm get-parameters-by-path --path /job-funnel/catalog-api --with-decryption"
 rm -rf "$root"
@@ -234,7 +255,7 @@ run_deploy "$root"
 status=$?
 check "a deployment with Alloy succeeds" test "$status" -eq 0
 check "Alloy is deployed before SQL Server and the service" \
-  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform alloy sql-server rabbitmq mongodb funnel-api '"
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform alloy sql-server rabbitmq mongodb redis funnel-api '"
 check "Alloy is deployed from Grafana's chart at a fixed version, with this environment's values" \
   bash -c "grep '^helm upgrade --install alloy alloy ' '$root/calls' | grep -F -- '--repo https://grafana.github.io/helm-charts' | grep -F -- '--version 1.' | grep -qF 'environments/single-node/alloy.yaml'"
 check "Grafana Cloud's token becomes a key of Alloy's secret" grep -qxF "GRAFANA_CLOUD_API_TOKEN=glc_t0ken" "$root/secret"

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using JobFunnel.Dashboard.Api.Metrics;
 using JobFunnel.Dashboard.Api.Persistence;
 using JobFunnel.Dashboard.Domain.Timelines;
 using JobFunnel.Messaging;
@@ -53,6 +54,7 @@ public static class DashboardMessaging
 /// </summary>
 internal sealed partial class DashboardConsumer(
     TimelineStore store,
+    SummaryCache cache,
     IOptions<RabbitMqOptions> options,
     TimeProvider time,
     ILogger<DashboardConsumer> logger) : RetryingConsumer(options, time, logger)
@@ -85,7 +87,7 @@ internal sealed partial class DashboardConsumer(
         LogProcessed(logger, message.MessageId, type, changed);
     }
 
-    private Task<bool> ApplyPostingAsync(PostingMessage posting, CancellationToken cancellationToken)
+    private async Task<bool> ApplyPostingAsync(PostingMessage posting, CancellationToken cancellationToken)
     {
         if (posting.TenantId == Guid.Empty || string.IsNullOrWhiteSpace(posting.PostingId) || posting.PostingVersion < 1)
         {
@@ -101,10 +103,11 @@ internal sealed partial class DashboardConsumer(
             posting.International,
             posting.FitScore,
             [.. (posting.ClassifiedTerms ?? []).Select(t => new TimelineTerm(t.TermId, t.RequirementLevel))]);
-        return store.ApplyAsync(posting.TenantId, posting.PostingId, timeline => timeline.With(snapshot), cancellationToken);
+        return await InvalidatedIfChangedAsync(
+            posting.TenantId, await store.ApplyAsync(posting.TenantId, posting.PostingId, timeline => timeline.With(snapshot), cancellationToken));
     }
 
-    private Task<bool> ApplyStatusAsync(StatusChangedMessage change, CancellationToken cancellationToken)
+    private async Task<bool> ApplyStatusAsync(StatusChangedMessage change, CancellationToken cancellationToken)
     {
         if (change.TenantId == Guid.Empty || change.OpportunityVersion < 1)
         {
@@ -116,24 +119,38 @@ internal sealed partial class DashboardConsumer(
         if (string.IsNullOrWhiteSpace(change.PostingId))
         {
             LogWithoutPosting(logger, change.Id);
-            return Task.FromResult(false);
+            return false;
         }
 
         var status = new StatusChange(
             change.OpportunityId, change.OpportunityVersion, change.OccurredAt, change.FromStatus, change.ToStatus, change.DiscardReason, change.VoidedEarlierTransitions);
-        return store.ApplyAsync(change.TenantId, change.PostingId, timeline => timeline.With(status), cancellationToken);
+        return await InvalidatedIfChangedAsync(
+            change.TenantId, await store.ApplyAsync(change.TenantId, change.PostingId, timeline => timeline.With(status), cancellationToken));
     }
 
-    private Task<bool> ApplyTaxonomyAsync(TaxonomyChangedMessage changed, CancellationToken cancellationToken)
+    private async Task<bool> ApplyTaxonomyAsync(TaxonomyChangedMessage changed, CancellationToken cancellationToken)
     {
         if (changed.TenantId == Guid.Empty || string.IsNullOrWhiteSpace(changed.TermId) || changed.TermVersion < 1)
         {
             throw new UndeliverableMessageException("The message is not a readable TaxonomyChanged.");
         }
 
-        return store.ApplyAsync(
-            new TermCoverage(changed.TenantId, changed.TermId, changed.Name ?? "", changed.Category ?? "", changed.Coverage ?? "", changed.TermVersion, changed.MergedIntoTermId is not null),
-            cancellationToken);
+        return await InvalidatedIfChangedAsync(
+            changed.TenantId,
+            await store.ApplyAsync(
+                new TermCoverage(changed.TenantId, changed.TermId, changed.Name ?? "", changed.Category ?? "", changed.Coverage ?? "", changed.TermVersion, changed.MergedIntoTermId is not null),
+                cancellationToken));
+    }
+
+    // Any change to a tenant's data makes its cached summaries stale.
+    private async Task<bool> InvalidatedIfChangedAsync(Guid tenantId, bool changed)
+    {
+        if (changed)
+        {
+            await cache.InvalidateAsync(tenantId);
+        }
+
+        return changed;
     }
 
     private static T Read<T>(ReceivedMessage message)

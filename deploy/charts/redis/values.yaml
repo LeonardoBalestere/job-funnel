@@ -1,0 +1,29 @@
+# Defaults for every environment. Per-environment values live in deploy/environments/.
+
+image:
+  repository: redis
+  # Dashboard's service tests run against the same image (tests/dashboard/JobFunnel.Dashboard.ServiceTests).
+  tag: 8.12.2-alpine
+  pullPolicy: IfNotPresent
+
+# The budget of deploy/recovery.md: 256 MiB, requested in full, with Redis's own data capped at
+# half of it, so the process's overhead and a burst of connections fit under the limit.
+resources:
+  requests:
+    cpu: 25m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# The most Redis keeps; past it, the least recently used keys are evicted. Only computed summaries
+# are kept, so an eviction costs one computation from MongoDB.
+maxMemory: 128mb
+maxMemoryPolicy: allkeys-lru
+
+credentials:
+  # An existing Secret with REDIS_PASSWORD, which clients authenticate with. The deployment
+  # generates it.
+  secretName: ""
+  # A digest of the Secret's contents, so a changed secret restarts the pod.
+  checksum: ""

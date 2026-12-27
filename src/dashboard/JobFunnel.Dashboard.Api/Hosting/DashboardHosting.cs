@@ -27,7 +27,12 @@ public static class DashboardHosting
         services.AddSingleton<DashboardDatabase>();
         services.AddSingleton<TimelineStore>();
         services.AddSingleton(TimeProvider.System);
-        services.AddHostedService<IndexCreation>();
+        // The build-time OpenAPI generation builds the host with no database: the indexes wait for a real start.
+        if (System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name != "GetDocument.Insider")
+        {
+            services.AddHostedService<IndexCreation>();
+        }
+
         services.AddHealthChecks()
             .AddCheck<MongoDbHealthCheck>("mongodb", timeout: TimeSpan.FromSeconds(2), tags: [ReadinessTag]);
         return services;

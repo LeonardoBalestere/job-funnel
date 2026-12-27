@@ -219,6 +219,14 @@ A response is an applied opportunity that reached `Interview` or `Offer`, or was
 
 Metrics are computed by aggregation over timelines. The result is cached per tenant and filter, and the cache is invalidated when an event for that tenant arrives.
 
+How each is read, where the definitions leave it open:
+
+- Conversion counts, for each status of the funnel, the opportunities that reached it and the fraction of those that also reached the next; a posting added by hand starts at `ToApply` and never counts as reaching `New`.
+- Time in a status runs from entering it to entering the next stage, or to the discard; an opportunity still in the status, or one that skipped it on the way forward, does not count.
+- The fit of the discarded counts every discarded opportunity with a score, whatever the reason.
+- New postings per day and the applications are counted over the period asked for, 7 to 90 days, today included; the response rate and the fit cover every timeline.
+- Term coverage counts each posting once per term and lists only terms the taxonomy has announced and not merged away.
+
 ## Scenarios
 
 | Scenario | Behaviour |

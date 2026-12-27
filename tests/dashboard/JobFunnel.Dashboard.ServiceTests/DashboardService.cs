@@ -9,6 +9,7 @@ using MongoDB.Driver;
 using RabbitMQ.Client;
 using Testcontainers.MongoDb;
 using Testcontainers.RabbitMq;
+using Testcontainers.Redis;
 
 [assembly: AssemblyFixture(typeof(JobFunnel.Dashboard.ServiceTests.DashboardService))]
 
@@ -24,12 +25,20 @@ public sealed class DashboardService : IAsyncLifetime
     // The images the cluster runs (deploy/charts/mongodb/values.yaml, deploy/charts/rabbitmq/values.yaml).
     private const string MongoDbImage = "mongo:8.0.40-noble";
     private const string RabbitMqImage = "rabbitmq:4.4.2-alpine";
+    private const string RedisImage = "redis:8.12.2-alpine";
     private const string Exchange = JobFunnel.Messaging.MessageNames.Exchange;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly MongoDbContainer _mongoDb = new MongoDbBuilder(MongoDbImage).Build();
     private readonly RabbitMqContainer _rabbitMq = new RabbitMqBuilder(RabbitMqImage).Build();
+
+    // As the cluster runs it (deploy/charts/redis): a cache only, nothing saved to disk.
+    // Its host port is fixed, so it stays the same when the container is stopped and started.
+    private readonly RedisContainer _redis = new RedisBuilder(RedisImage)
+        .WithCommand("--save", "", "--appendonly", "no")
+        .WithPortBinding(FreePort(), RedisBuilder.RedisPort)
+        .Build();
     private WebApplicationFactory<Program>? _factory;
     private IConnection? _broker;
     private IChannel? _publisher;
@@ -42,13 +51,14 @@ public sealed class DashboardService : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await Task.WhenAll(_mongoDb.StartAsync(), _rabbitMq.StartAsync());
+        await Task.WhenAll(_mongoDb.StartAsync(), _rabbitMq.StartAsync(), _redis.StartAsync());
         var broker = new Uri(_rabbitMq.GetConnectionString());
 #pragma warning disable CA2000 // Disposed in DisposeAsync.
         _factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => builder
                 .UseEnvironment("Testing")
                 .UseSetting($"ConnectionStrings:{DashboardHosting.ConnectionStringName}", _mongoDb.GetConnectionString())
+                .UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString())
                 .UseSetting("RabbitMq:Host", broker.Host)
                 .UseSetting("RabbitMq:Port", broker.Port.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 .UseSetting("RabbitMq:UserName", RabbitMqBuilder.DefaultUsername)
@@ -124,6 +134,37 @@ public sealed class DashboardService : IAsyncLifetime
         return declared.MessageCount;
     }
 
+    /// <summary>
+    /// Stops Redis, as a restart or an upgrade of its pod does, and starts it again once
+    /// <paramref name="whileDown"/> has run.
+    /// </summary>
+    public async Task WithRedisDownAsync(Func<Task> whileDown)
+    {
+        ArgumentNullException.ThrowIfNull(whileDown);
+        await _redis.StopAsync(Cancellation);
+        try
+        {
+            await whileDown();
+        }
+        finally
+        {
+            await _redis.StartAsync(Cancellation);
+        }
+    }
+
+    public async Task<long> CachedSummariesAsync(Guid tenant)
+    {
+        var keys = await _redis.ExecAsync(["redis-cli", "--scan", "--pattern", $"dashboard:{tenant}:*:summary:*"], Cancellation);
+        return keys.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
     public static async Task WaitUntilAsync(Func<Task<bool>> condition, int seconds = 15)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(seconds);
@@ -156,6 +197,7 @@ public sealed class DashboardService : IAsyncLifetime
         }
 
         await _mongoDb.DisposeAsync();
+        await _redis.DisposeAsync();
         await _rabbitMq.DisposeAsync();
     }
 }

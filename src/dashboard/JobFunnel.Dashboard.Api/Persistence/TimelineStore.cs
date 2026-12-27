@@ -92,4 +92,16 @@ public sealed class TimelineStore(DashboardDatabase database)
             return false;
         }
     }
+
+    /// <summary>
+    /// Every Timeline of the tenant, and the Coverage of its Terms, for the metrics.
+    /// </summary>
+    public async Task<(IReadOnlyList<Timeline> Timelines, IReadOnlyList<TermCoverage> Coverage)> ReadTenantAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        var timelines = await database.Timelines.Find(t => t.TenantId == tenantId).ToListAsync(cancellationToken);
+        var coverage = await database.TermCoverage.Find(t => t.TenantId == tenantId).ToListAsync(cancellationToken);
+        return (
+            [.. timelines.Select(t => t.ToTimeline())],
+            [.. coverage.Select(t => new TermCoverage(t.TenantId, t.TermId, t.Name, t.Category, t.Coverage, t.TermVersion, t.Removed))]);
+    }
 }
