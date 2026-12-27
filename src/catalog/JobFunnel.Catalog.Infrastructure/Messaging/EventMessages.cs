@@ -67,8 +67,16 @@ public static class EventMessages
 }
 
 /// <summary>
+/// A posting's term that the Taxonomy knows: the Term's id and canonical name, and how much the
+/// posting asks for it.
+/// </summary>
+public sealed record ClassifiedTermMessage(string TermId, string Name, Domain.Taxonomy.RequirementLevel RequirementLevel);
+
+/// <summary>
 /// The body of <c>PostingCataloged</c> and of <c>PostingRecataloged</c>: the posting's whole
-/// snapshot; <c>PostingRecataloged</c> adds the posting's aliases.
+/// snapshot; <c>PostingRecataloged</c> adds the posting's aliases. <c>Channel</c> and
+/// <c>Terms</c> hold canonical names once the Taxonomy knows them and the names as received while
+/// they are pending; <c>ClassifiedTerms</c> holds only the known Terms, with their ids and levels.
 /// </summary>
 public sealed record PostingCatalogedMessage(
     Guid Id,
@@ -90,13 +98,15 @@ public sealed record PostingCatalogedMessage(
     string? FitReason,
     DateOnly? PublishedAt,
     IReadOnlyList<string> Terms,
+    string? ChannelId,
+    IReadOnlyList<ClassifiedTermMessage> ClassifiedTerms,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Aliases = null)
 {
     internal static PostingCatalogedMessage From(PostingCataloged cataloged) =>
-        From(cataloged.Id, cataloged.TenantId, cataloged.OccurredAt, cataloged.PostingId, cataloged.PostingVersion, cataloged.Link, cataloged.Posting, aliases: null);
+        From(cataloged.Id, cataloged.TenantId, cataloged.OccurredAt, cataloged.PostingId, cataloged.PostingVersion, cataloged.Link, cataloged.Posting, cataloged.Classification, aliases: null);
 
     internal static PostingCatalogedMessage From(PostingRecataloged recataloged) =>
-        From(recataloged.Id, recataloged.TenantId, recataloged.OccurredAt, recataloged.PostingId, recataloged.PostingVersion, recataloged.Link, recataloged.Posting, recataloged.Aliases);
+        From(recataloged.Id, recataloged.TenantId, recataloged.OccurredAt, recataloged.PostingId, recataloged.PostingVersion, recataloged.Link, recataloged.Posting, recataloged.Classification, recataloged.Aliases);
 
     private static PostingCatalogedMessage From(
         Guid id,
@@ -106,6 +116,7 @@ public sealed record PostingCatalogedMessage(
         int postingVersion,
         Uri link,
         JobPostingDetails posting,
+        PostingClassification classification,
         IReadOnlyList<string>? aliases)
     {
         return new(
@@ -122,12 +133,17 @@ public sealed record PostingCatalogedMessage(
             posting.Level,
             posting.International,
             posting.SalaryText,
-            posting.Channel,
+            classification.ChannelName,
             posting.Origin,
             posting.FitScore,
             posting.FitReason,
             posting.PublishedAt,
-            posting.Terms,
+            classification.TermNames,
+            classification.ChannelId,
+            [.. classification.Terms
+                .Where(term => !term.IsPending)
+                .Select(term => new ClassifiedTermMessage(term.TermId!, term.Name, term.Level))
+                .DistinctBy(term => term.TermId, StringComparer.Ordinal)],
             aliases);
     }
 }

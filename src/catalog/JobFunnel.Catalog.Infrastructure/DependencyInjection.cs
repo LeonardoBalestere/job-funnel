@@ -1,6 +1,7 @@
 using JobFunnel.Catalog.Application.Duplicates;
 using JobFunnel.Catalog.Application.Ingestion;
 using JobFunnel.Catalog.Application.Postings;
+using JobFunnel.Catalog.Application.Taxonomy;
 using JobFunnel.Catalog.Infrastructure.Messaging;
 using JobFunnel.Catalog.Infrastructure.Persistence;
 using JobFunnel.Messaging;
@@ -29,6 +30,7 @@ public static class DependencyInjection
         services.AddSingleton<CatalogDatabase>();
         services.AddScoped<IJobPostingRepository, JobPostingRepository>();
         services.AddScoped<IDuplicateCandidateRepository, DuplicateCandidateRepository>();
+        services.AddScoped<ITaxonomyRepository, TaxonomyRepository>();
         services.AddScoped<IIngestionQuota, IngestionQuota>();
         services.AddSingleton(TimeProvider.System);
         return services;

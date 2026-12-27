@@ -1,6 +1,7 @@
 using JobFunnel.Catalog.Domain;
 using JobFunnel.Catalog.Domain.Duplicates;
 using JobFunnel.Catalog.Domain.Postings;
+using JobFunnel.Catalog.Domain.Taxonomy;
 using JobFunnel.Catalog.Domain.Tenancy;
 
 namespace JobFunnel.Catalog.UnitTests.Duplicates;
@@ -21,7 +22,7 @@ public class DuplicateCandidateTests
             Company = company,
             WorkMode = WorkMode.Remote,
             Origin = Origin.Manual,
-        }, At);
+        }, TaxonomyMatches.None, At);
 
     [Theory]
     [InlineData("Backend Engineer", "backend engineer")]
@@ -78,7 +79,7 @@ public class DuplicateCandidateTests
     public void Absorbing_a_duplicate_takes_its_id_and_aliases_and_announces_the_next_version()
     {
         var survivor = Posting("https://jobs.example/a");
-        var duplicate = JobPosting.Restore(Tenant, "fedcba9876543210", ["0000000000000001"], new Uri("https://jobs.example/b"), survivor.Details, 3, At);
+        var duplicate = JobPosting.Restore(Tenant, "fedcba9876543210", ["0000000000000001"], new Uri("https://jobs.example/b"), survivor.Details, survivor.Classification, 3, At);
 
         var recataloged = survivor.Absorb(duplicate, At.AddHours(1));
 

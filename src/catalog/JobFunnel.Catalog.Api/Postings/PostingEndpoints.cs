@@ -1,6 +1,7 @@
 using JobFunnel.Catalog.Application.Postings;
 using JobFunnel.Catalog.Domain;
 using JobFunnel.Catalog.Domain.Postings;
+using JobFunnel.Catalog.Domain.Taxonomy;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace JobFunnel.Catalog.Api.Postings;
@@ -95,9 +96,11 @@ internal sealed class RegisterJobPostingRequest
     public DateOnly? PublishedAt { get; init; }
 
     /// <summary>
-    /// The canonical names of the posting's terms.
+    /// The skills and requirements the posting states, each with how much it asks for it. A
+    /// spelling the taxonomy does not know waits for the owner's curation; stated twice, the
+    /// strongest level counts.
     /// </summary>
-    public IReadOnlyList<string>? Terms { get; init; }
+    public IReadOnlyList<SubmittedTerm>? Terms { get; init; }
 
     public JobPostingDetails ToDetails() => new()
     {
@@ -113,6 +116,30 @@ internal sealed class RegisterJobPostingRequest
         FitScore = FitScore,
         FitReason = string.IsNullOrWhiteSpace(FitReason) ? null : FitReason.Trim(),
         PublishedAt = PublishedAt,
-        Terms = Terms?.Select(term => term.Trim()).Distinct(StringComparer.Ordinal).ToList() ?? [],
+        Terms = TermsOf(Terms),
     };
+
+    private static List<PostingTerm> TermsOf(IReadOnlyList<SubmittedTerm>? terms) =>
+    [
+        .. (terms ?? [])
+            .Select(term => new PostingTerm(Spelling.Tidy(term?.Spelling), term?.RequirementLevel ?? RequirementLevel.Mentioned))
+            .GroupBy(term => Spelling.KeyOf(term.Spelling), StringComparer.Ordinal)
+            .Select(spelled => spelled.MinBy(term => term.Level)!),
+    ];
+}
+
+/// <summary>
+/// A term as the posting states it.
+/// </summary>
+internal sealed class SubmittedTerm
+{
+    /// <summary>
+    /// As written in the posting, such as ".NET Core" or "dotnet core".
+    /// </summary>
+    public required string Spelling { get; init; }
+
+    /// <summary>
+    /// Required, NiceToHave or Mentioned; Mentioned when left out.
+    /// </summary>
+    public RequirementLevel? RequirementLevel { get; init; }
 }

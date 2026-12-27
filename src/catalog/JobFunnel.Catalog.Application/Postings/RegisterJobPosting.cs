@@ -1,3 +1,4 @@
+using JobFunnel.Catalog.Application.Taxonomy;
 using JobFunnel.Catalog.Application.Tenancy;
 using JobFunnel.Catalog.Domain.Duplicates;
 using JobFunnel.Catalog.Domain.Postings;
@@ -14,13 +15,20 @@ public sealed record RegisterJobPosting(Uri Link, JobPostingDetails Details);
 /// </summary>
 public sealed record JobPostingRegistration(string PostingId, bool AlreadyRegistered);
 
-public sealed class RegisterJobPostingHandler(IJobPostingRepository postings, ITenantContext tenant, TimeProvider time)
+public sealed class RegisterJobPostingHandler(IJobPostingRepository postings, ITaxonomyRepository taxonomy, ITenantContext tenant, TimeProvider time)
 {
     /// <exception cref="JobFunnel.Catalog.Domain.DomainRuleException">The posting breaks one of Catalog's rules.</exception>
     public async Task<JobPostingRegistration> HandleAsync(RegisterJobPosting command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        var posting = JobPosting.Catalog(tenant.TenantId, command.Link, command.Details, time.GetUtcNow());
+        // The posting's terms and Channel resolve against the Taxonomy as it is now; what it does
+        // not know stays pending, as a Mapping Suggestion, until the owner curates it.
+        var matches = await taxonomy.FindMatchesAsync(
+            tenant.TenantId,
+            (command.Details.Terms ?? []).Where(term => term is not null).Select(term => term.Spelling),
+            command.Details.Channel,
+            cancellationToken);
+        var posting = JobPosting.Catalog(tenant.TenantId, command.Link, command.Details, matches, time.GetUtcNow());
         // An id that is another posting's alias is that posting: submitting it changes nothing.
         if (await postings.IsKnownAsync(tenant.TenantId, posting.Id, cancellationToken))
         {

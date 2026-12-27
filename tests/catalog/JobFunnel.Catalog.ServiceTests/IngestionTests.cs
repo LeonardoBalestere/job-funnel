@@ -38,7 +38,7 @@ public class IngestionTests(CatalogService service)
         ["origin"] = origin,
         ["fitScore"] = origin == "Manual" ? null : 82,
         ["fitReason"] = origin == "Manual" ? null : "Fictitious: .NET and messaging",
-        ["terms"] = new[] { ".NET", "Kubernetes" },
+        ["terms"] = new[] { new { spelling = ".NET", requirementLevel = "Required" }, new { spelling = "Kubernetes", requirementLevel = "NiceToHave" } },
     };
 
     private static async Task<CallToolResult> SubmitAsync(McpClient agent, params Dictionary<string, object?>[] postings) =>
@@ -127,13 +127,13 @@ public class IngestionTests(CatalogService service)
     }
 
     [Fact]
-    public async Task The_agent_sees_only_the_two_append_only_tools()
+    public async Task The_agent_sees_only_the_four_append_only_tools()
     {
         await using var agent = await service.SearchAgentAsync(Guid.NewGuid());
 
         var tools = await agent.ListToolsAsync(cancellationToken: Cancellation);
 
-        tools.Select(t => t.Name).Order(StringComparer.Ordinal).ShouldBe(["list_posting_ids", "submit_postings"]);
+        tools.Select(t => t.Name).Order(StringComparer.Ordinal).ShouldBe(["list_posting_ids", "read_taxonomy", "submit_postings", "suggest_mapping"]);
     }
 
     [Fact]

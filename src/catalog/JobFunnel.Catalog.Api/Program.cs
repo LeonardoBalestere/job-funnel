@@ -6,6 +6,7 @@ using JobFunnel.Catalog.Api.Tenancy;
 using JobFunnel.Catalog.Application.Duplicates;
 using JobFunnel.Catalog.Application.Ingestion;
 using JobFunnel.Catalog.Application.Postings;
+using JobFunnel.Catalog.Application.Taxonomy;
 using JobFunnel.Catalog.Application.Tenancy;
 using JobFunnel.Catalog.Infrastructure;
 using JobFunnel.Catalog.Infrastructure.Health;
@@ -46,6 +47,7 @@ builder.Services.AddScoped<ListDuplicateCandidatesHandler>();
 builder.Services.AddScoped<DecideDuplicateCandidateHandler>();
 builder.Services.AddSingleton(builder.Configuration.GetSection(IngestionOptions.Section).Get<IngestionOptions>() ?? new IngestionOptions());
 builder.Services.AddScoped<SubmitPostingsHandler>();
+builder.Services.AddScoped<SuggestMappingsHandler>();
 builder.Services.AddMcpServer(options => options.ServerInfo = new() { Name = "job-funnel-catalog", Version = "1" })
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<IngestionTools>(IngestionJson.Options);

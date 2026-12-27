@@ -32,7 +32,7 @@ public class PostingRegistrationTests(CatalogService service)
         fitScore = origin == "Manual" ? (int?)null : 70,
         fitReason = origin == "Manual" ? null : "Fictitious",
         publishedAt = "2026-11-30",
-        terms = new[] { ".NET", "RabbitMQ" },
+        terms = new[] { new { spelling = ".NET", requirementLevel = (string?)"Required" }, new { spelling = "RabbitMQ", requirementLevel = (string?)"Mentioned" } },
     };
 
     private static string NewLink() => $"https://jobs.example/fictitious/{Guid.NewGuid():N}";

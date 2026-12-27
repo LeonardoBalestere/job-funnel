@@ -2,6 +2,7 @@ using System.Globalization;
 using JobFunnel.Catalog.Application.Postings;
 using JobFunnel.Catalog.Domain.Duplicates;
 using JobFunnel.Catalog.Domain.Postings;
+using JobFunnel.Catalog.Domain.Taxonomy;
 using JobFunnel.Catalog.Domain.Tenancy;
 using JobFunnel.Catalog.Infrastructure.Messaging;
 using MongoDB.Driver;
@@ -92,10 +93,28 @@ internal sealed class JobPostingRepository(CatalogDatabase database) : IJobPosti
             FitScore = document.FitScore,
             FitReason = document.FitReason,
             PublishedAt = document.PublishedAt is { } published ? DateOnly.ParseExact(published, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
-            Terms = document.Terms ?? [],
+            Terms = [.. (document.Terms ?? []).Select(term => new PostingTerm(term.Spelling, term.Level))],
         },
+        ClassificationOf(document),
         document.Version,
         new DateTimeOffset(DateTime.SpecifyKind(document.CatalogedAt, DateTimeKind.Utc)));
+
+    internal static PostingClassification ClassificationOf(JobPostingDocument document) => new(
+        [.. (document.Terms ?? []).Select(term => new ClassifiedTerm(term.Spelling, term.Level, term.TermId, string.IsNullOrEmpty(term.Name) ? term.Spelling : term.Name))],
+        document.ChannelId,
+        document.ChannelName ?? document.Channel);
+
+    internal static List<PostingTermDocument> TermDocumentsOf(PostingClassification classification) =>
+    [
+        .. classification.Terms.Select(term => new PostingTermDocument
+        {
+            Spelling = term.Spelling,
+            Key = Spelling.KeyOf(term.Spelling),
+            Level = term.Level,
+            TermId = term.TermId,
+            Name = term.Name,
+        }),
+    ];
 
     private static JobPostingDocument ToDocument(JobPosting posting) => new()
     {
@@ -116,7 +135,10 @@ internal sealed class JobPostingRepository(CatalogDatabase database) : IJobPosti
         FitScore = posting.Details.FitScore,
         FitReason = posting.Details.FitReason,
         PublishedAt = posting.Details.PublishedAt?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        Terms = [.. posting.Details.Terms],
+        Terms = TermDocumentsOf(posting.Classification),
+        ChannelId = posting.Classification.ChannelId,
+        ChannelName = posting.Classification.ChannelName,
+        ChannelKey = Spelling.KeyOf(posting.Details.Channel),
         CatalogedAt = posting.CatalogedAt.UtcDateTime,
         MatchKey = posting.MatchKey,
     };
