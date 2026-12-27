@@ -22,10 +22,16 @@
     <Project Path="src/shared/JobFunnel.Messaging/JobFunnel.Messaging.csproj" />
     <Project Path="src/shared/JobFunnel.Telemetry/JobFunnel.Telemetry.csproj" />
   </Folder>
+  <Folder Name="/src/reminders/">
+    <Project Path="src/reminders/JobFunnel.Reminders/JobFunnel.Reminders.csproj" />
+  </Folder>
   <Folder Name="/src/tools/">
     <Project Path="src/tools/JobFunnel.Import/JobFunnel.Import.csproj" />
   </Folder>
   <Folder Name="/tests/" />
+  <Folder Name="/tests/reminders/">
+    <Project Path="tests/reminders/JobFunnel.Reminders.UnitTests/JobFunnel.Reminders.UnitTests.csproj" />
+  </Folder>
   <Folder Name="/tests/tools/">
     <Project Path="tests/tools/JobFunnel.Import.UnitTests/JobFunnel.Import.UnitTests.csproj" />
   </Folder>

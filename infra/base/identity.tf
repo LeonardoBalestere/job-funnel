@@ -141,6 +141,12 @@ resource "aws_cognito_resource_server" "job_funnel" {
     scope_name        = "ingest"
     scope_description = "List the known postings' ids and submit new postings to Catalog"
   }
+
+  # The Reminders function's (reminders.tf): process the deadlines and list the opportunities.
+  scope {
+    scope_name        = "reminders"
+    scope_description = "Process the deadlines and list the opportunities due for a follow-up"
+  }
 }
 
 locals {

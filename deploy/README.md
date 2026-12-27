@@ -273,6 +273,45 @@ sudo k3s kubectl -n job-funnel exec rabbitmq-0 -- rabbitmqctl list_queues name m
 
 Each command logs how many events it sent and exits. Catalog goes first so a Timeline starts from its posting, though either order gives the same result. The last line shows the queue draining to 0 and `dashboard.replay.dead` staying at 0; dead letters there are re-driven as in [Retries and dead letters](#retries-and-dead-letters). The command runs as a second process in the service's pod, about 70 MiB beside the service's 100 or so, within the pod's 256 MiB ([`recovery.md`](./recovery.md)); if the pod is killed for memory anyway, it restarts, nothing is lost, and the command can be run again. The demonstration tenant's Opportunities have no Catalog posting, so their Timelines carry status and dates but no channel, Fit Score or origin.
 
+## Reminders
+
+The Reminders function emails the owner the Opportunities due for a follow-up (ADR 0012). It is an AWS Lambda function, `job-funnel-reminders`, running the .NET 10 runtime from a container image. Its code is [`src/reminders`](../src/reminders/JobFunnel.Reminders) and its infrastructure is [`infra/base/reminders.tf`](../infra/base/reminders.tf). It holds no rules. On each run it:
+
+1. Signs in to the user pool with its own app client: client credentials, scope `job-funnel/reminders`.
+2. Calls `POST /v1/deadlines`, which discards the Opportunities that got no response in time.
+3. Lists the Opportunities.
+4. Sends one email through SES, only when Funnel marks at least one as `followUpDue`. The email lists each one's company, title and days since the last contact, with a link that opens it on the board.
+
+Funnel accepts the function's token on those two calls only, for the owner's tenant, and refuses it everywhere else. A failed run, such as one where Funnel or the cluster is down, fails the invocation. Lambda tries it twice more, about one and three minutes later. Each run's log line is in CloudWatch, in the log group `/aws/lambda/job-funnel-reminders`, kept for 30 days.
+
+It is off until the owner turns it on. SES is a paid service, at a few cents a month for this volume. Until the account leaves the SES sandbox, it sends only to verified addresses.
+
+1. Merge to `main` once `infra/base` has the `reminders` registry repository: apply `infra/base`, which adds it to `service_images`. The pipeline's **Reminders function image** job then pushes the image and notes its tag (the commit).
+2. In `infra/base/terraform.tfvars`, set the sender and recipient addresses and that tag. They may be the same address. The optional settings and their defaults are `language = "en"` (or `"pt"`), `schedule = "cron(0 8 * * ? *)"` and `schedule_timezone = "America/Sao_Paulo"`:
+
+   ```hcl
+   reminders = {
+     sender    = "<address>"
+     recipient = "<address>"
+     image_tag = "<commit>"
+   }
+   ```
+3. Apply `infra/base`. SES emails each address a verification link: follow it.
+4. Redeploy the Funnel API so that it reads `Reminders__ClientId`: re-run the **Funnel API image and deployment** job of the last run on `main`.
+5. Optionally, in the SES console, request production access, so the function can send to an address that is not verified.
+
+After that, every merge to `main` updates the function to the new image.
+
+To run it once by hand:
+
+```sh
+aws lambda invoke --function-name job-funnel-reminders --payload '{}' --cli-binary-format raw-in-base64-out /dev/stdout
+```
+
+It answers with what it did, for example `{"discarded":0,"due":2,"sent":true}`.
+
+To change the schedule, set `reminders.schedule` (an EventBridge Scheduler expression, such as `cron(30 7 ? * MON-FRI *)` for 07:30 on weekdays) and `schedule_timezone`, then apply `infra/base`. To turn the function off, set `reminders = null` and apply. That deletes the function, the schedule, its client and the SES identities.
+
 ## Redis
 
 Redis 8 runs as the `redis` Deployment from [`charts/redis`](./charts/redis), one pod replaced with `Recreate`, with no volume and persistence turned off: a restart or an upgrade starts with an empty cache and loses nothing else. It requests and is limited to 256 MiB, with `maxmemory` at 128 MB and `allkeys-lru` eviction ([`recovery.md`](./recovery.md#headroom-for-phase-2)). Its password is generated on the node the first time, in the Secret `redis-credentials`, as RabbitMQ's; Kubernetes passes it to `--requirepass` and into Dashboard's connection string. The probes are TCP checks, since `redis-cli` would need the password on its command line.

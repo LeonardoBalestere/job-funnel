@@ -283,6 +283,7 @@ jobs:
         run: |
           deploy/node/tests/deploy_test.sh
           deploy/pipeline/tests/deploy_test.sh
+          deploy/pipeline/tests/reminders_test.sh
           deploy/recovery/tests/recovery_test.sh
           deploy/charts/sql-server/files/tests/backup_test.sh
           deploy/charts/sql-server/files/tests/upload_test.sh
@@ -568,3 +569,78 @@ jobs:
           fi
           curl -sS --fail --max-time 10 "$metadata" | jq -e --arg resource "https://$API_HOSTNAME/mcp" \
             '.resource == $resource and (.authorization_servers | length) == 1 and .scopes_supported == ["job-funnel/ingest"]'
+
+  # The Reminders function's image (ADR 0012, infra/base/reminders.tf). It runs on Lambda, not on the
+  # node, so it does not wait for the node's deployments. Until the owner applies the registry with
+  # its repository, and then the function, the push and the update are skipped with a note.
+  reminders:
+    name: Reminders function image
+    needs: [build-and-test, quality-gate, deployment-checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+      # The OIDC token the deploy role is assumed with.
+      id-token: write
+
+    env:
+      DOCKERFILE: src/reminders/JobFunnel.Reminders/Dockerfile
+      LOCAL_IMAGE: reminders:${{ github.sha }}
+      IMAGE_TAG: ${{ github.sha }}
+      FUNCTION: job-funnel-reminders
+      DEPLOY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scan the Dockerfile
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: config
+          scan-ref: ${{ env.DOCKERFILE }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Build the image
+        run: docker build --pull --provenance=false --file "$DOCKERFILE" --tag "$LOCAL_IMAGE" .
+
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Assume the deploy role
+        if: env.DEPLOY == 'true' && env.AWS_REGION != '' && env.AWS_DEPLOY_ROLE_ARN != ''
+        run: |
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::$token"
+          read -r key_id secret session < <(aws sts assume-role-with-web-identity \
+            --role-arn "$AWS_DEPLOY_ROLE_ARN" \
+            --role-session-name "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --web-identity-token "$token" \
+            --duration-seconds 3600 \
+            --query 'Credentials.[AccessKeyId, SecretAccessKey, SessionToken]' --output text)
+          echo "::add-mask::$secret"
+          echo "::add-mask::$session"
+          {
+            echo "AWS_ACCESS_KEY_ID=$key_id"
+            echo "AWS_SECRET_ACCESS_KEY=$secret"
+            echo "AWS_SESSION_TOKEN=$session"
+            echo "AWS_DEFAULT_REGION=$AWS_REGION"
+            echo "ASSUMED=true"
+          } >>"$GITHUB_ENV"
+
+      - name: Push the image and update the function
+        if: env.ASSUMED == 'true'
+        run: deploy/pipeline/reminders.sh

@@ -38,7 +38,8 @@ builder.Services.AddOwnerSignIn(
     builder.Environment,
     DevelopmentSignIn.IsEnabled(builder.Configuration, builder.Environment)
         ? (DevelopmentSignIn.Issuer, DevelopmentSignIn.SigningKey)
-        : null);
+        : null)
+    .AddReminderClient(builder.Configuration, builder.Environment);
 builder.Services.AddPersonalSiteCors(builder.Configuration);
 builder.Services.AddDemonstrationRateLimit(builder.Configuration);
 builder.Services.AddFunnelInfrastructure(builder.Configuration);
@@ -86,7 +87,15 @@ app.UseCors();
 // Only the API acts for a tenant; the health checks and the OpenAPI document do not.
 app.UseWhen(
     context => context.Request.Path.StartsWithSegments("/v1"),
-    api => api.UseMiddleware<TenantResolution>());
+    api =>
+    {
+        // The Reminders function's own token, on its two calls (ADR 0012); every other request,
+        // including its token on any other call, is resolved as usual.
+        api.UseMiddleware<ReminderClientResolution>();
+        api.UseWhen(
+            context => context.Features.Get<TenantFeature>() is null,
+            resolution => resolution.UseMiddleware<TenantResolution>());
+    });
 app.UseRateLimiter();
 app.UseWebSockets();
 

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The scheduled Reminders function (ADR 0012): AWS Lambda, .NET 10 managed runtime, as a container image. -->
+
+  <PropertyGroup>
+    <AWSProjectType>Lambda</AWSProjectType>
+    <!-- The Lambda runtime loads the assembly; it needs the dependencies next to it. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Amazon.Lambda.Core" />
+    <PackageReference Include="Amazon.Lambda.Serialization.SystemTextJson" />
+    <PackageReference Include="AWSSDK.SimpleEmailV2" />
+    <PackageReference Include="AWSSDK.SimpleSystemsManagement" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="JobFunnel.Reminders.UnitTests" />
+  </ItemGroup>
+
+</Project>
