@@ -16,9 +16,10 @@ RUN dotnet publish src/reminders/JobFunnel.Reminders/JobFunnel.Reminders.csproj 
 
 FROM public.ecr.aws/lambda/dotnet:10 AS runtime
 # AWS rebuilds the base image less often than Amazon Linux fixes its packages: take the fixes, so
-# the image carries no vulnerability that has one.
-RUN if command -v dnf >/dev/null; then dnf -y upgrade --refresh && dnf clean all; \
-    else microdnf -y upgrade --refresh && microdnf clean all; fi
+# the image carries no vulnerability that has one. Amazon Linux 2023 locks the repositories to the
+# image's own release, where the fixes are not, so the upgrade reads the latest release's.
+RUN if command -v dnf >/dev/null; then dnf -y --releasever=latest upgrade --refresh && dnf clean all; \
+    else microdnf -y --releasever=latest upgrade --refresh && microdnf clean all; fi
 COPY --from=build /app ${LAMBDA_TASK_ROOT}
 
 # Lambda runs the image as a user of its own, not root.
