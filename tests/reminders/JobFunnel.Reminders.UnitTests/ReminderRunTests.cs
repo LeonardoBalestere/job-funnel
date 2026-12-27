@@ -12,7 +12,7 @@ public sealed class ReminderRunTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 27, 8, 0, 0, TimeSpan.Zero);
 
-    private readonly StandIn _standIn = new();
+    private readonly StandIns.StandIn _standIn = new();
     private readonly HttpClient _http;
     private readonly RecordingMail _mail = new();
 
@@ -157,41 +157,6 @@ public sealed class ReminderRunTests : IDisposable
     {
         _http.Dispose();
         _standIn.Dispose();
-    }
-
-    private sealed record Recorded(HttpMethod Method, Uri Uri, string? Authorization, string? Body, string? TraceParent);
-
-    /// <summary>The user pool's token endpoint and Funnel's two calls.</summary>
-    private sealed class StandIn : HttpMessageHandler
-    {
-        public List<Recorded> Requests { get; } = [];
-
-        public IReadOnlyList<string> Items { get; set; } = [];
-
-        public int Discarded { get; set; }
-
-        public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
-
-        public HttpStatusCode FunnelStatus { get; set; } = HttpStatusCode.OK;
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
-            Requests.Add(new Recorded(
-                request.Method,
-                request.RequestUri!,
-                request.Headers.Authorization?.ToString(),
-                body,
-                request.Headers.TryGetValues("traceparent", out var values) ? values.Single() : null));
-            var (status, json) = request.RequestUri!.AbsolutePath switch
-            {
-                "/oauth2/token" => (TokenStatus, """{"access_token":"the-token","token_type":"Bearer","expires_in":3600}"""),
-                "/v1/deadlines" => (FunnelStatus, $$"""{"discarded":{{Discarded}}}"""),
-                "/v1/opportunities" => (FunnelStatus, "{\"items\":[" + string.Join(',', Items) + "],\"countsByStatus\":{}}"),
-                _ => (HttpStatusCode.NotFound, "{}"),
-            };
-            return new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-        }
     }
 
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider

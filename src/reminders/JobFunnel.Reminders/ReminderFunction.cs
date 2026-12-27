@@ -12,34 +12,55 @@ using Amazon.SimpleSystemsManagement.Model;
 namespace JobFunnel.Reminders;
 
 /// <summary>
-/// The Lambda handler, <c>JobFunnel.Reminders::JobFunnel.Reminders.ReminderFunction::HandleAsync</c>, which
-/// EventBridge Scheduler invokes on the owner's schedule. Its input is ignored.
+/// The Lambda handler, <c>JobFunnel.Reminders::JobFunnel.Reminders.ReminderFunction::HandleAsync</c>,
+/// which EventBridge Scheduler invokes on the owner's schedule. Its input is ignored.
 /// </summary>
 public sealed class ReminderFunction
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
-    private static readonly Lazy<AmazonSimpleSystemsManagementClient> Parameters = new(() => new AmazonSimpleSystemsManagementClient());
-    private static readonly Lazy<AmazonSimpleEmailServiceV2Client> Email = new(() => new AmazonSimpleEmailServiceV2Client());
+    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
 
-#pragma warning disable CA1822 // The Lambda runtime creates the class and calls the method on it.
+    private readonly Func<string, string?> _environment;
+    private readonly HttpClient _http;
+    private readonly Lazy<IAmazonSimpleSystemsManagement> _parameters;
+    private readonly Lazy<IAmazonSimpleEmailServiceV2> _email;
+
+    /// <summary>
+    /// The one the Lambda runtime creates, once per execution environment.
+    /// </summary>
+    public ReminderFunction()
+        : this(Environment.GetEnvironmentVariable, SharedHttp, () => new AmazonSimpleSystemsManagementClient(), () => new AmazonSimpleEmailServiceV2Client())
+    {
+    }
+
+    internal ReminderFunction(
+        Func<string, string?> environment,
+        HttpClient http,
+        Func<IAmazonSimpleSystemsManagement> parameters,
+        Func<IAmazonSimpleEmailServiceV2> email)
+    {
+        _environment = environment;
+        _http = http;
+        _parameters = new Lazy<IAmazonSimpleSystemsManagement>(parameters);
+        _email = new Lazy<IAmazonSimpleEmailServiceV2>(email);
+    }
+
     public async Task<ReminderOutcome> HandleAsync(JsonElement input, ILambdaContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var configuration = ReminderConfiguration.FromEnvironment(Environment.GetEnvironmentVariable);
+        var configuration = ReminderConfiguration.FromEnvironment(_environment);
         using var cancellation = new CancellationTokenSource(context.RemainingTime - TimeSpan.FromSeconds(2));
 
         // The run's own trace, which Funnel's requests continue.
         using var activity = new Activity("reminders run").SetIdFormat(ActivityIdFormat.W3C).Start();
-        var run = new ReminderRun(Http, configuration, ReadSecretAsync(configuration), new SesMail(Email.Value), TimeProvider.System);
+        var run = new ReminderRun(_http, configuration, ReadSecretAsync(configuration), new SesMail(_email.Value), TimeProvider.System);
         var outcome = await run.RunAsync(cancellation.Token);
         context.Logger.LogInformation(
             $"Reminders run {activity.TraceId}: {outcome.Discarded} discarded for no response, {outcome.Due} due, email sent: {outcome.Sent}");
         return outcome;
     }
-#pragma warning restore CA1822
 
-    private static Func<CancellationToken, Task<string>> ReadSecretAsync(ReminderConfiguration configuration) =>
-        async cancellationToken => (await Parameters.Value.GetParameterAsync(
+    private Func<CancellationToken, Task<string>> ReadSecretAsync(ReminderConfiguration configuration) =>
+        async cancellationToken => (await _parameters.Value.GetParameterAsync(
             new GetParameterRequest { Name = configuration.ClientSecretParameter, WithDecryption = true },
             cancellationToken)).Parameter.Value;
 
