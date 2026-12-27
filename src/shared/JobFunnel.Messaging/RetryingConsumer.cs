@@ -193,7 +193,7 @@ public abstract partial class RetryingConsumer(IOptions<RabbitMqOptions> options
     // if the connection drops, and a channel closed by a failed count is opened again.
     private async Task CountDeadLettersAsync(CancellationToken cancellationToken)
     {
-        while (true)
+        while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
