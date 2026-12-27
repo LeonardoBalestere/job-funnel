@@ -75,6 +75,39 @@ public class PostingRegistrationTests(CatalogService service)
     }
 
     [Fact]
+    public async Task The_web_apps_request_from_before_the_taxonomy_still_registers_a_posting()
+    {
+        // Exactly what the live front sends (funnel-api.ts registerPosting): terms as bare strings.
+        var tenant = Guid.NewGuid();
+        using var client = service.SignedInAs(tenant);
+        using var content = new StringContent(
+            $$"""{"title":"Backend Engineer","company":"Fictitious Ltd","url":"{{NewLink()}}","workMode":"Remote","origin":"Manual","location":null,"level":null,"international":false,"salaryText":null,"channel":null,"publishedAt":null,"terms":["C#","SQL Server"]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+
+        using var response = await client.PostAsync(Postings, content, Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync(Cancellation));
+        var postingId = (string)(await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["postingId"]!;
+        var (_, _, body) = await service.NextEventAsync(tenant, postingId);
+        body["terms"]!.AsArray().Select(t => (string?)t).ShouldBe(["C#", "SQL Server"]);
+    }
+
+    [Fact]
+    public async Task A_term_with_an_unknown_requirement_level_is_refused()
+    {
+        using var client = service.SignedInAs(Guid.NewGuid());
+        using var content = new StringContent(
+            $$"""{"title":"Backend Engineer","company":"Fictitious Ltd","url":"{{NewLink()}}","workMode":"Remote","origin":"Manual","terms":[{"spelling":"C#","requirementLevel":"Essential"}]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+
+        using var response = await client.PostAsync(Postings, content, Cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task The_id_is_the_one_phase_1_gave_the_same_link()
     {
         var tenant = Guid.NewGuid();

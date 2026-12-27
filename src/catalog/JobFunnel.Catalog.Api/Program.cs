@@ -55,10 +55,11 @@ builder.Services.AddCatalogHealthChecks();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    options.SerializerOptions.Converters.Add(new SubmittedTermConverter());
     options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
 });
 builder.Services.AddProblemDetails();
-builder.Services.AddOpenApi("v1", options => options.AddDocumentTransformer((document, _, _) =>
+builder.Services.AddOpenApi("v1", options => options.AddSchemaTransformer(SubmittedTermConverter.DescribeAsync).AddDocumentTransformer((document, _, _) =>
 {
     document.Info.Title = "Job Funnel: Catalog API";
     document.Info.Version = "v1";

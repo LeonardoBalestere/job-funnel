@@ -220,7 +220,7 @@ What the search routine's prompt should ask of the agent, once it writes to this
 3. Submit the rest with `submit_postings`, each term as `{ "spelling": "...", "requirementLevel": "Required" | "NiceToHave" | "Mentioned" }`: Required for what the posting demands, NiceToHave for what it calls a plus, Mentioned for the rest.
 4. For each spelling or channel that `read_taxonomy` did not have, call `suggest_mapping` once with the existing Term or Channel it means, by id, or a name for a new one.
 
-A term sent as a bare string is refused, so a routine written before the Taxonomy has to send the object form.
+The MCP server refuses a term sent as a bare string, so the routine has to send the object form. The REST API (`POST /v1/postings`) still reads a bare string as `Mentioned`, so the web app keeps working while it moves to the object form.
 
 ## Secrets
 
