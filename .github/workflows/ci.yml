@@ -180,6 +180,10 @@ jobs:
           helm template sql-server charts/sql-server --namespace job-funnel \
             --values environments/single-node/sql-server.yaml --set secrets.checksum=test,backup.region=us-east-1 \
             >"$RUNNER_TEMP/rendered/sql-server.yaml"
+          helm template alloy alloy --namespace job-funnel \
+            --repo https://grafana.github.io/helm-charts --version "$(sed -n 's/^ALLOY_CHART_VERSION=//p' node/deploy.sh)" \
+            --values environments/single-node/alloy.yaml --set-string controller.podAnnotations.job-funnel/secrets-checksum=test \
+            >"$RUNNER_TEMP/rendered/alloy.yaml"
 
       # Traefik's and cert-manager's resources have no schema in the default catalog; they are
       # checked by the chart tests instead.

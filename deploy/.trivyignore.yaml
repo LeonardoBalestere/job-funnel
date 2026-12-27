@@ -8,3 +8,10 @@ misconfigurations:
       The backup CronJob runs in the node's network, the only way it can use the node's role to
       upload backups: the instance metadata's hop limit of one keeps every other pod from it
       (deploy/charts/sql-server/templates/backup-cronjob.yaml).
+  - id: KSV-0109
+    paths:
+      - alloy.yaml
+    statement: >-
+      Alloy's configuration names the attribute `password` of its Grafana Cloud credentials, whose
+      value it reads from the environment, from the Secret alloy-parameters
+      (deploy/environments/single-node/alloy.yaml). The ConfigMap holds no secret.

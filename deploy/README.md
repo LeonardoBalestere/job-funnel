@@ -23,7 +23,7 @@ The `Funnel API image and deployment` job of the [CI workflow](../.github/workfl
 2. The job exchanges its GitHub OIDC token for the deploy role ([`infra/base/deploy.tf`](../infra/base/deploy.tf)). The role trusts only this repository's `main` branch, and no AWS keys are stored anywhere.
 3. The image is pushed to `job-funnel/funnel-api` in ECR, tagged with the commit. Tags are immutable; a re-run finds the image already there and does not push it again.
 4. [`pipeline/deploy.sh`](./pipeline/deploy.sh) finds the node by its tag and sends it, through Systems Manager Run Command, a script that carries this commit's charts, values and [`node/deploy.sh`](./node/deploy.sh) inline. The cluster's API is never exposed.
-5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
+5. On the node, as root: Helm is installed if the instance is new (its root volume does not survive a replacement); cert-manager and the platform are deployed (a no-op when unchanged); Grafana Alloy is deployed once its Grafana Cloud parameters exist ([Observability](#observability)); SQL Server is deployed with its own Secret and waited for until it accepts connections (also a no-op when unchanged); the service's parameters are copied into its Secret; and `helm upgrade --install --atomic --wait` deploys the service.
 6. Before Helm touches the service's Deployment, a Job runs the new image with `migrate`: it applies the pending EF Core migrations and seeds the demonstration tenant, then exits. The API never migrates at start-up. If the migration fails, or the new pod does not become ready within ten minutes, Helm rolls back to the running release and the command fails; a failed migration Job is kept until the next deployment, for its logs.
 7. The pipeline prints the node's output and fails if the command failed. It then waits for `https://<api host>/health` to answer `Healthy` with a valid certificate, and checks that `http://` answers with a permanent redirect to it.
 
@@ -42,6 +42,34 @@ EXEC sys.sp_set_session_context @key = N'TenantId', @value = '<tenant id>', @rea
 ```
 
 A CronJob backs the `Funnel` database up to S3 every hour: a full backup a day and log backups in between. [`backups.md`](./backups.md) is the runbook: how the backups work, how to see that they do, and how to restore.
+
+## Observability
+
+Funnel sends its traces, metrics and logs over OTLP to Grafana Alloy, which forwards them to Grafana Cloud: traces to Tempo, logs to Loki, metrics to Prometheus (`docs/architecture.md`). In the code, it is [`Telemetry/FunnelTelemetry.cs`](../src/funnel/JobFunnel.Funnel.Api/Telemetry/FunnelTelemetry.cs):
+
+- A request is one trace, from ASP.NET Core's span down to a child span for each SQL Server command and each outgoing HTTP call. The health checks, which the probes ask for every few seconds, and the OpenAPI document are not traced; their request metrics are still recorded.
+- Every log line is Serilog's, with the trace and span of the request that wrote it. It is written to the console, as before, and sent over OTLP, so Loki has it with its `trace_id` and Grafana links it with its trace.
+- The metrics are ASP.NET Core's HTTP server metrics (`http.server.request.duration`, which gives rate, latency and errors), the HTTP client's and the .NET runtime's.
+
+The service exports only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, as [`environments/single-node/funnel-api.yaml`](./environments/single-node/funnel-api.yaml) sets it to `http://alloy:4317`; locally and in the tests, nothing leaves the process.
+
+Alloy runs as one pod, `alloy` in the `job-funnel` namespace, from Grafana's chart with [`environments/single-node/alloy.yaml`](./environments/single-node/alloy.yaml): it listens for OTLP over gRPC on port 4317, refuses data before it reaches its 192 MiB limit, and sends everything to Grafana Cloud's OTLP gateway. It scrapes nothing and reads no logs from the node. Its Grafana Cloud endpoint and credentials are parameters under `/job-funnel/alloy/`, which become the `alloy-parameters` Secret:
+
+| Parameter | What | Where in Grafana Cloud |
+|---|---|---|
+| `GRAFANA_CLOUD_OTLP_ENDPOINT` | The stack's OTLP endpoint, such as `https://otlp-gateway-prod-us-east-0.grafana.net/otlp` | The stack's **OpenTelemetry** tile, **Configure** |
+| `GRAFANA_CLOUD_INSTANCE_ID` | The stack's instance ID, the user name of the basic authentication | The same page |
+| `GRAFANA_CLOUD_API_TOKEN` | An access policy token with `metrics:write`, `logs:write` and `traces:write` | The same page, **Generate now**, or **Access Policies** |
+
+```sh
+aws ssm put-parameter --type String --name /job-funnel/alloy/GRAFANA_CLOUD_OTLP_ENDPOINT --value '<endpoint>'
+aws ssm put-parameter --type String --name /job-funnel/alloy/GRAFANA_CLOUD_INSTANCE_ID --value '<instance id>'
+aws ssm put-parameter --type SecureString --name /job-funnel/alloy/GRAFANA_CLOUD_API_TOKEN --value '<token>'
+```
+
+Until all three exist, the deployment says which are missing and does not deploy Alloy, and the service's telemetry is dropped; nothing else changes. Once they are there, the next deployment installs it: re-run the `Funnel API image and deployment` job of the last run on `main`.
+
+To check it: call `https://<api host>/v1/opportunities`, then in Grafana Cloud's **Explore**, find the trace in Tempo with `{resource.service.name="funnel-api"}`, its log lines in Loki with `{service_name="funnel-api"}` and the trace id, and the request rate in Prometheus with `http_server_request_duration_seconds_count{service_name="funnel-api"}`. On the node, `kubectl -n job-funnel logs deployment/alloy` shows what Alloy could not send.
 
 ## HTTPS
 
@@ -124,6 +152,7 @@ Dependabot does not track these; bump them by hand:
 |---|---|
 | Helm | `HELM_VERSION` in [`node/deploy.sh`](./node/deploy.sh) and in the CI workflow, and the stand-ins in both scripts' tests |
 | cert-manager | `CERT_MANAGER_VERSION` in [`node/deploy.sh`](./node/deploy.sh) |
+| Grafana Alloy | `ALLOY_CHART_VERSION` in [`node/deploy.sh`](./node/deploy.sh), which the CI workflow reads too; the chart's version fixes Alloy's |
 | SQL Server | `image.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml), and `SqlServerImage` in the Funnel service tests, which must run the same image |
 | AWS CLI, for the backup upload | `backup.uploadImage.tag` in [`charts/sql-server/values.yaml`](./charts/sql-server/values.yaml) |
 | helm-unittest, kubeconform | The `deployment-checks` job of the CI workflow |

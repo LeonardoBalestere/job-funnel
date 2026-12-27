@@ -13,6 +13,7 @@ make_stubs() {
   mkdir -p "$root/bin" "$root/parameters"
   echo '[{"Name": "/job-funnel/sql-server/MSSQL_SA_PASSWORD", "Value": "sa p4ssword"}]' >"$root/parameters/sql-server.json"
   echo '[]' >"$root/parameters/funnel-api.json"
+  echo '[]' >"$root/parameters/alloy.json"
 
   cat >"$root/bin/aws" <<STUB
 #!/bin/bash
@@ -113,6 +114,41 @@ check "SQL Server is deployed with this environment's values and waited for" \
 check "SQL Server's backups go to the bucket in the node's region" \
   bash -c "grep '^helm upgrade --install sql-server ' '$root/calls' | grep -qF -- '--set-string backup.region=us-east-1'"
 check "the SQL Server password is never passed on a command line" bash -c "! grep -q 'p4ssword' '$root/calls'"
+rm -rf "$root"
+
+# --- Alloy, once Grafana Cloud's parameters are in the store ------------------------------------
+root=$(mktemp -d)
+make_stubs "$root"
+cat >"$root/parameters/alloy.json" <<'JSON'
+[
+  {"Name": "/job-funnel/alloy/GRAFANA_CLOUD_OTLP_ENDPOINT", "Value": "https://otlp.example/otlp"},
+  {"Name": "/job-funnel/alloy/GRAFANA_CLOUD_INSTANCE_ID", "Value": "123456"},
+  {"Name": "/job-funnel/alloy/GRAFANA_CLOUD_API_TOKEN", "Value": "glc_t0ken"}
+]
+JSON
+run_deploy "$root"
+status=$?
+check "a deployment with Alloy succeeds" test "$status" -eq 0
+check "Alloy is deployed before SQL Server and the service" \
+  bash -c "grep -n '^helm upgrade' '$root/calls' | cut -d' ' -f4 | tr '\n' ' ' | grep -qx 'cert-manager platform alloy sql-server funnel-api '"
+check "Alloy is deployed from Grafana's chart at a fixed version, with this environment's values" \
+  bash -c "grep '^helm upgrade --install alloy alloy ' '$root/calls' | grep -F -- '--repo https://grafana.github.io/helm-charts' | grep -F -- '--version 1.' | grep -qF 'environments/single-node/alloy.yaml'"
+check "Grafana Cloud's token becomes a key of Alloy's secret" grep -qxF "GRAFANA_CLOUD_API_TOKEN=glc_t0ken" "$root/secret"
+check "the token is never passed on a command line" bash -c "! grep -q 't0ken' '$root/calls'"
+check "a changed secret restarts Alloy" \
+  bash -c "grep '^helm upgrade --install alloy ' '$root/calls' | grep -qE -- '--set-string controller.podAnnotations.job-funnel/secrets-checksum=[0-9a-f]{64}'"
+rm -rf "$root"
+
+# --- Alloy without Grafana Cloud's parameters ----------------------------------------------------
+root=$(mktemp -d)
+make_stubs "$root"
+echo '[{"Name": "/job-funnel/alloy/GRAFANA_CLOUD_INSTANCE_ID", "Value": "123456"}]' >"$root/parameters/alloy.json"
+run_deploy "$root"
+status=$?
+check "a deployment without Grafana Cloud's parameters still succeeds" test "$status" -eq 0
+check "and does not deploy Alloy" bash -c "! grep -q '^helm upgrade --install alloy ' '$root/calls'"
+check "and names what is missing" \
+  grep -qF "missing parameters under /job-funnel/alloy: GRAFANA_CLOUD_OTLP_ENDPOINT GRAFANA_CLOUD_API_TOKEN" "$root/output"
 rm -rf "$root"
 
 # --- A service without secrets ------------------------------------------------------------------

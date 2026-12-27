@@ -3,6 +3,7 @@ using JobFunnel.Funnel.Api.Health;
 using JobFunnel.Funnel.Api.Identity;
 using JobFunnel.Funnel.Api.OpenApi;
 using JobFunnel.Funnel.Api.Opportunities;
+using JobFunnel.Funnel.Api.Telemetry;
 using JobFunnel.Funnel.Api.Tenancy;
 using JobFunnel.Funnel.Application.Opportunities;
 using JobFunnel.Funnel.Application.Tenancy;
@@ -19,9 +20,11 @@ builder.Services.AddSerilog(
         .ReadFrom.Configuration(builder.Configuration)
         .ReadFrom.Services(services)
         .Enrich.FromLogContext()
-        .WriteTo.Console(new RenderedCompactJsonFormatter()),
+        .WriteTo.Console(new RenderedCompactJsonFormatter())
+        .WriteToFunnelTelemetry(builder.Configuration),
     preserveStaticLogger: true);
 
+builder.Services.AddFunnelTelemetry(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantContext, RequestTenantContext>();
 builder.Services.AddOwnerSignIn(builder.Configuration, builder.Environment);

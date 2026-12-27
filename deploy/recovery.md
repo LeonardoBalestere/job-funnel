@@ -169,8 +169,9 @@ What phase 2 and later add has not been built, so these are not measurements but
 | MongoDB | 1024 | With `storage.wiredTiger.engineConfig.cacheSizeGB` set to 0.5. By default the cache takes half of the memory above 1 GB that the container sees |
 | RabbitMQ | 512 | With its memory high watermark set from the limit |
 | Redis | 256 | With `maxmemory` at 128 MB and an eviction policy |
-| **Total** | **2560** | |
+| Grafana Alloy | 192 | Deployed for observability. Its pipeline refuses data above 130 MiB and `GOMEMLIMIT` is 150 MiB; it used 44 MiB receiving Funnel's telemetry in a local run |
+| **Total** | **2752** | |
 
-That leaves **664 MiB** in the worst case, with every pod at its limit at the same moment, and about 400 while a second pod of one of the new services runs during its rollout. Each pod added also costs the node itself a few tens of MiB, in `k3s-server` and a `containerd` shim, which this margin has to cover. Against what the pods use today rather than their limits, the same additions leave about 2900 MiB.
+That leaves **472 MiB** in the worst case, with every pod at its limit at the same moment, and about 200 while a second pod of one of the new services runs during its rollout. Each pod added also costs the node itself a few tens of MiB, in `k3s-server` and a `containerd` shim, which this margin has to cover. Against what the pods use today rather than their limits, the same additions leave about 2850 MiB.
 
 **Phase 2 fits in 8 GB**, provided each new data store gets a memory limit and its own cache is capped below it, as the table says. The worst case is tight, so the limits above are a budget to keep, not a starting point to raise. Neither fallback of [`docs/roadmap.md`](../docs/roadmap.md), a larger instance or MongoDB on a managed free tier, is needed now. Measure again when the first of them is deployed.

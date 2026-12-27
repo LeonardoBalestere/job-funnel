@@ -9,3 +9,9 @@ ingress:
 secrets:
   # Created by the deployment from the parameters under /job-funnel/funnel-api.
   name: funnel-api-parameters
+
+env:
+  # Traces, metrics and logs go to Alloy in the same namespace (alloy.yaml), which forwards them to
+  # Grafana Cloud. Until Alloy is deployed, they are dropped.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=single-node,service.namespace=job-funnel

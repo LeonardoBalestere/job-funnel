@@ -21,6 +21,11 @@ set -Eeuo pipefail
 HELM_VERSION=v3.22.1
 CERT_MANAGER_VERSION=v1.21.3
 NAMESPACE=job-funnel
+# Grafana Alloy, which forwards every service's telemetry to Grafana Cloud, and the parameters
+# that say where to and as whom. Until they are in Parameter Store, it is not deployed.
+ALLOY_RELEASE=alloy
+ALLOY_CHART_VERSION=1.17.0
+ALLOY_REQUIRED_PARAMETERS=(GRAFANA_CLOUD_OTLP_ENDPOINT GRAFANA_CLOUD_INSTANCE_ID GRAFANA_CLOUD_API_TOKEN)
 # The data stores every service shares, with the parameters each cannot start without.
 SQL_SERVER_RELEASE=sql-server
 SQL_SERVER_REQUIRED_PARAMETERS=(MSSQL_SA_PASSWORD)
@@ -137,6 +142,18 @@ for parameter in json.load(sys.stdin) or []:
   rm -rf "$dir"
 }
 
+# Prints which of the named parameters under /job-funnel/<release>/ are not in Parameter Store.
+missing_parameters() {
+  local release=$1
+  aws ssm get-parameters-by-path --path "/job-funnel/$release" --output json \
+    --query 'Parameters[].{Name: Name}' |
+    python3 -c '
+import json, sys
+present = {parameter["Name"].rsplit("/", 1)[-1] for parameter in json.load(sys.stdin) or []}
+print(" ".join(key for key in sys.argv[1:] if key not in present))
+' "${@:2}"
+}
+
 secrets_checksum() {
   kubectl get secret "$1-parameters" --namespace "$NAMESPACE" --output jsonpath='{.data}' | sha256sum | cut -d' ' -f1
 }
@@ -154,6 +171,27 @@ deploy_sql_server() {
     --set-string "secrets.checksum=$(secrets_checksum "$SQL_SERVER_RELEASE")" \
     --set-string "backup.region=$AWS_REGION" \
     --atomic --wait --timeout 10m --history-max 5
+}
+
+# Alloy receives OTLP from the services in the namespace and sends it to Grafana Cloud. Without
+# its parameters it is left as it is, or not installed, and the services' telemetry goes nowhere,
+# which they tolerate: the deployment says so and goes on.
+deploy_alloy() {
+  local missing
+  missing=$(missing_parameters "$ALLOY_RELEASE" "${ALLOY_REQUIRED_PARAMETERS[@]}")
+  if [[ -n "$missing" ]]; then
+    log "not deploying Alloy: missing parameters under /job-funnel/$ALLOY_RELEASE: $missing; see deploy/README.md"
+    return 0
+  fi
+
+  sync_secrets "$ALLOY_RELEASE" "${ALLOY_REQUIRED_PARAMETERS[@]}"
+  log "deploying Alloy $ALLOY_CHART_VERSION"
+  helm upgrade --install "$ALLOY_RELEASE" alloy \
+    --repo https://grafana.github.io/helm-charts --version "$ALLOY_CHART_VERSION" \
+    --namespace "$NAMESPACE" \
+    --values "$VALUES_DIR/$ALLOY_RELEASE.yaml" \
+    --set-string "controller.podAnnotations.job-funnel/secrets-checksum=$(secrets_checksum "$ALLOY_RELEASE")" \
+    --atomic --wait --timeout 5m --history-max 5
 }
 
 deploy_service() {
@@ -178,6 +216,7 @@ wait_for_cluster
 install_helm
 deploy_platform
 kubectl create namespace "$NAMESPACE" --dry-run=client --output yaml | apply
+deploy_alloy
 deploy_sql_server
 deploy_service
 log "deployed $RELEASE at $IMAGE_TAG"

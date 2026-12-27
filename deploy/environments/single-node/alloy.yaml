@@ -1,0 +1,129 @@
+# Grafana Alloy on the single-node k3s cluster: it receives the services' traces, metrics and logs
+# over OTLP and forwards them to Grafana Cloud (docs/architecture.md). One pod, not one per node,
+# since it only receives what is sent to it and reads nothing from the node or the cluster's API.
+# The deployment (deploy/node/deploy.sh) adds the secrets' checksum; the Grafana Cloud endpoint
+# and credentials come from the parameters under /job-funnel/alloy, as deploy/README.md says.
+global:
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    runAsGroup: 473
+    fsGroup: 473
+    seccompProfile:
+      type: RuntimeDefault
+
+controller:
+  type: deployment
+  replicas: 1
+  revisionHistoryLimit: 3
+  volumes:
+    extra:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
+
+alloy:
+  stabilityLevel: generally-available
+  enableReporting: false
+  # Its own HTTP port (12345) serves the readiness probe; the services send to this one.
+  extraPorts:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+      appProtocol: grpc
+
+  envFrom:
+    - secretRef:
+        name: alloy-parameters
+  extraEnv:
+    # Go's collector of garbage aims below the container's limit, which the memory limiter of the
+    # pipeline keeps the queued telemetry under.
+    - name: GOMEMLIMIT
+      value: 150MiB
+
+  # Requested as much as limited, as every pod on the shared node (deploy/recovery.md).
+  resources:
+    requests: { cpu: 20m, memory: 192Mi }
+    limits: { cpu: 500m, memory: 192Mi }
+
+  # The image's own user; it starts as root otherwise.
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    runAsGroup: 473
+    seccompProfile:
+      type: RuntimeDefault
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+
+  # Its write-ahead state, under the default storage path, on the read-only root file system.
+  mounts:
+    extra:
+      - name: tmp
+        mountPath: /tmp
+
+  configMap:
+    content: |
+      // Services send OTLP over gRPC to alloy:4317; nothing is scraped or tailed.
+      otelcol.receiver.otlp "services" {
+        grpc {
+          endpoint = "0.0.0.0:4317"
+        }
+
+        output {
+          metrics = [otelcol.processor.memory_limiter.default.input]
+          logs    = [otelcol.processor.memory_limiter.default.input]
+          traces  = [otelcol.processor.memory_limiter.default.input]
+        }
+      }
+
+      // Refuses data, which the services' exporters retry, before the pod reaches its limit.
+      otelcol.processor.memory_limiter "default" {
+        check_interval = "1s"
+        limit          = "130MiB"
+        spike_limit    = "30MiB"
+
+        output {
+          metrics = [otelcol.processor.batch.default.input]
+          logs    = [otelcol.processor.batch.default.input]
+          traces  = [otelcol.processor.batch.default.input]
+        }
+      }
+
+      otelcol.processor.batch "default" {
+        output {
+          metrics = [otelcol.exporter.otlphttp.grafana_cloud.input]
+          logs    = [otelcol.exporter.otlphttp.grafana_cloud.input]
+          traces  = [otelcol.exporter.otlphttp.grafana_cloud.input]
+        }
+      }
+
+      // Grafana Cloud's OTLP gateway takes all three signals, into Tempo, Loki and Prometheus.
+      otelcol.auth.basic "grafana_cloud" {
+        username = sys.env("GRAFANA_CLOUD_INSTANCE_ID")
+        password = sys.env("GRAFANA_CLOUD_API_TOKEN")
+      }
+
+      otelcol.exporter.otlphttp "grafana_cloud" {
+        client {
+          endpoint = sys.env("GRAFANA_CLOUD_OTLP_ENDPOINT")
+          auth     = otelcol.auth.basic.grafana_cloud.handler
+        }
+      }
+
+# The pod restarts on a change of the configuration, by its checksum, rather than running a second
+# container that watches for it.
+configReloader:
+  enabled: false
+
+# Alloy here reads nothing from the cluster's API.
+rbac:
+  create: false
+crds:
+  create: false
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false
