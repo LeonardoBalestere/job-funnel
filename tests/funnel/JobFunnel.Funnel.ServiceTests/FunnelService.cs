@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -116,6 +117,19 @@ public sealed class FunnelService : IAsyncLifetime
         var db = scope.ServiceProvider.GetRequiredService<FunnelDbContext>();
         db.Opportunities.AddRange(opportunities);
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Makes the opportunities look as they were stored before StatusEnteredAt was kept.
+    /// </summary>
+    public async Task ForgetStatusEnteredAtAsync(TenantId tenant, params Opportunity[] opportunities)
+    {
+        await using var scope = ForTenant(tenant).Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<FunnelDbContext>();
+        foreach (var opportunity in opportunities)
+        {
+            await db.Database.ExecuteSqlAsync($"UPDATE funnel.Opportunities SET StatusEnteredAt = NULL WHERE Id = {opportunity.Id}");
+        }
     }
 
     public async ValueTask DisposeAsync()

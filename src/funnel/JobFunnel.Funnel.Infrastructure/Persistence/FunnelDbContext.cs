@@ -1,4 +1,5 @@
 using JobFunnel.Funnel.Domain.Opportunities;
+using JobFunnel.Funnel.Domain.Reminders;
 using JobFunnel.Funnel.Infrastructure.Messaging;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +15,8 @@ public sealed class FunnelDbContext(DbContextOptions<FunnelDbContext> options) :
     public const string Schema = "funnel";
 
     public DbSet<Opportunity> Opportunities => Set<Opportunity>();
+
+    public DbSet<ReminderSettings> ReminderSettings => Set<ReminderSettings>();
 
     internal DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
 

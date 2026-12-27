@@ -25,6 +25,12 @@ internal sealed class OpportunityRepository(FunnelDbContext db) : IOpportunityRe
             .Select(o => (Guid?)o.Id)
             .SingleOrDefaultAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Opportunity>> FindAppliedWithoutTransitionSinceAsync(DateTimeOffset cutoff, CancellationToken cancellationToken) =>
+        await db.Opportunities
+            .Include(o => o.Transitions.OrderBy(t => t.OccurredAt).ThenBy(t => t.Id))
+            .Where(o => o.Status == OpportunityStatus.Applied && o.Transitions.Max(t => t.OccurredAt) <= cutoff)
+            .ToListAsync(cancellationToken);
+
     public async Task<bool> TryAddAsync(Opportunity opportunity, CancellationToken cancellationToken)
     {
         db.Opportunities.Add(opportunity);

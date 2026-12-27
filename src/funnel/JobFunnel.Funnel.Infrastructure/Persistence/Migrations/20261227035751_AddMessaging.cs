@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
 {
     /// <inheritdoc />
-    public partial class AddOutbox : Migration
+    public partial class AddMessaging : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -30,6 +30,21 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     table.PrimaryKey("PK_Outbox", x => x.Id);
                 });
 
+            migrationBuilder.CreateTable(
+                name: "ProcessedEvents",
+                schema: "funnel",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    TenantId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    Type = table.Column<string>(type: "nvarchar(64)", maxLength: 64, nullable: false),
+                    ProcessedAt = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_ProcessedEvents", x => x.Id);
+                });
+
             migrationBuilder.CreateIndex(
                 name: "IX_Outbox_Unpublished",
                 schema: "funnel",
@@ -38,15 +53,21 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                 filter: "[PublishedAt] IS NULL");
 
             TenantIsolation.AddOutbox(migrationBuilder, "funnel.Outbox");
+            TenantIsolation.AddTable(migrationBuilder, "funnel.ProcessedEvents");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            TenantIsolation.DropTable(migrationBuilder, "funnel.ProcessedEvents");
             TenantIsolation.DropOutbox(migrationBuilder, "funnel.Outbox");
 
             migrationBuilder.DropTable(
                 name: "Outbox",
+                schema: "funnel");
+
+            migrationBuilder.DropTable(
+                name: "ProcessedEvents",
                 schema: "funnel");
         }
     }

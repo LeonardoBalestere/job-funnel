@@ -19,6 +19,12 @@ public interface IOpportunityRepository
     Task<Guid?> FindIdByPostingAsync(string postingId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The tenant's Opportunities in Applied whose latest Transition is no later than
+    /// <paramref name="cutoff"/>, with their Transitions.
+    /// </summary>
+    Task<IReadOnlyList<Opportunity>> FindAppliedWithoutTransitionSinceAsync(DateTimeOffset cutoff, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Stores a new Opportunity. False, with nothing stored, when the tenant already has one for
     /// the same Job Posting, as when another registration of the posting got there first.
     /// </summary>

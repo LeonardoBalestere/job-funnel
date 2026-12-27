@@ -9,6 +9,8 @@ internal sealed class OpportunityConfiguration : IEntityTypeConfiguration<Opport
 {
     public const string TenantIdColumn = "TenantId";
 
+    public const string StatusEnteredAtColumn = "StatusEnteredAt";
+
     /// <summary>
     /// The unique index that gives a tenant one Opportunity per Job Posting.
     /// </summary>
@@ -35,6 +37,11 @@ internal sealed class OpportunityConfiguration : IEntityTypeConfiguration<Opport
         builder.Property(o => o.DiscardReason).HasConversion<string>().HasMaxLength(32);
         builder.Property(o => o.Notes);
         builder.Property(o => o.Version).IsConcurrencyToken();
+
+        // Null for an Opportunity stored before the time was kept: the aggregate reads it from the
+        // Transitions then, and the list query by the same rule.
+        builder.Ignore(o => o.StatusEnteredAt);
+        builder.Property<DateTimeOffset?>("_statusEnteredAt").HasColumnName(StatusEnteredAtColumn);
 
         builder.ComplexProperty(o => o.Snapshot, snapshot =>
         {

@@ -1,4 +1,5 @@
 using JobFunnel.Funnel.Application.Opportunities;
+using JobFunnel.Funnel.Application.Reminders;
 using JobFunnel.Funnel.Application.Tenancy;
 using JobFunnel.Funnel.Infrastructure.Persistence;
 using JobFunnel.Funnel.Infrastructure.Queries;
@@ -30,6 +31,7 @@ public static class DependencyInjection
 
         services.AddScoped<IOpportunityQueries, OpportunityQueries>();
         services.AddScoped<IOpportunityRepository, OpportunityRepository>();
+        services.AddScoped<IReminderSettingsRepository, ReminderSettingsRepository>();
         services.AddTransient<FunnelDatabase>();
         services.AddSingleton(TimeProvider.System);
         return services;

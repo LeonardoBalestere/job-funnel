@@ -17,7 +17,9 @@ internal static class OpportunityEndpoints
             .WithDescription(
                 "Filters combine: an opportunity matches when it is in one of the given statuses, in one of the " +
                 "given work modes, and contains the search text in its title, company, location or one of its " +
-                "terms. The counts per status apply every filter except the status filter.");
+                "terms. The counts per status apply every filter except the status filter. Each opportunity in " +
+                "Applied or Interview says when it is due for a follow-up under the tenant's follow-up period, and " +
+                "whether it is due now.");
 
         opportunities.MapGet("/{id:guid}/notes", GetNotesAsync)
             .WithName("GetOpportunityNotes")
@@ -46,6 +48,16 @@ internal static class OpportunityEndpoints
                 "from a discarded opportunity to any status but the one it had before, answers 422. The " +
                 "application date is set the first time the opportunity reaches Applied or a later status, and is " +
                 "cleared only by a correction to a status before Applied.");
+
+        opportunities.MapPost("/{id:guid}/follow-ups", RecordFollowUpAsync)
+            .WithName("RecordOpportunityFollowUp")
+            .WithSummary("Records that the owner asked the company for a response")
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .WithDescription(
+                "An opportunity in Applied or Interview is due for a follow-up once the follow-up period of the " +
+                "reminder settings has passed since the later of entering that status and the last follow-up. " +
+                "Recording a follow-up restarts the period; it is not a transition and needs no version. Any other " +
+                "status answers 422.");
 
         opportunities.MapGet("/{id:guid}/transitions", GetTransitionsAsync)
             .WithName("GetOpportunityTransitions")
@@ -183,6 +195,20 @@ internal static class OpportunityEndpoints
             var other => throw new InvalidOperationException($"Unexpected outcome {other}."),
         };
     }
+
+    private static async Task<Results<Ok<FollowedUpOpportunity>, NotFound, ProblemHttpResult>> RecordFollowUpAsync(
+        Guid id,
+        RecordFollowUpHandler handler,
+        CancellationToken cancellationToken) =>
+        await handler.HandleAsync(new RecordFollowUp(id), cancellationToken) switch
+        {
+            FollowUpRecording.Recorded recorded => TypedResults.Ok(recorded.Opportunity),
+            FollowUpRecording.NotFound => TypedResults.NotFound(),
+            FollowUpRecording.RuleBroken broken => TypedResults.Problem(
+                statusCode: StatusCodes.Status422UnprocessableEntity,
+                detail: broken.Reason),
+            var other => throw new InvalidOperationException($"Unexpected outcome {other}."),
+        };
 
     private static async Task<Results<Ok<TransitionListResponse>, NotFound>> GetTransitionsAsync(
         Guid id,

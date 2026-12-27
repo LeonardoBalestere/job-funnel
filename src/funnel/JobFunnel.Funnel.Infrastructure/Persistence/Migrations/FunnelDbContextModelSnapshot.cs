@@ -67,6 +67,10 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("int");
 
+                    b.Property<DateTimeOffset?>("_statusEnteredAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("StatusEnteredAt");
+
                     b.ComplexProperty(typeof(Dictionary<string, object>), "Snapshot", "JobFunnel.Funnel.Domain.Opportunities.Opportunity.Snapshot#PostingSnapshot", b1 =>
                         {
                             b1.IsRequired();
@@ -202,6 +206,23 @@ namespace JobFunnel.Funnel.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "OpportunityId", "OccurredAt");
 
                     b.ToTable("Transitions", "funnel");
+                });
+
+            modelBuilder.Entity("JobFunnel.Funnel.Domain.Reminders.ReminderSettings", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("TenantId");
+
+                    b.Property<int>("FollowUpDays")
+                        .HasColumnType("int");
+
+                    b.Property<int>("NoResponseDays")
+                        .HasColumnType("int");
+
+                    b.HasKey("TenantId");
+
+                    b.ToTable("ReminderSettings", "funnel");
                 });
 
             modelBuilder.Entity("JobFunnel.Funnel.Infrastructure.Messaging.OutboxMessage", b =>

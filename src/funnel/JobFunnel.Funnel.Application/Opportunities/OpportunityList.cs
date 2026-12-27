@@ -59,6 +59,28 @@ public sealed record OpportunitySummary
 
     public DateTimeOffset? AppliedAt { get; init; }
 
+    /// <summary>
+    /// When the owner last recorded a Follow-up.
+    /// </summary>
+    public DateTimeOffset? LastFollowUpAt { get; init; }
+
+    /// <summary>
+    /// When the Opportunity entered its current Status; a Correction keeps the time the Status
+    /// was first reached.
+    /// </summary>
+    public required DateTimeOffset StatusEnteredAt { get; init; }
+
+    /// <summary>
+    /// When the Opportunity is, or becomes, due for a Follow-up: the Follow-up Period after the
+    /// later of entering its Status and the last Follow-up. Null outside Applied and Interview.
+    /// </summary>
+    public DateTimeOffset? FollowUpDueAt { get; init; }
+
+    /// <summary>
+    /// Whether the Opportunity is due for a Follow-up now, which it stays since <see cref="FollowUpDueAt"/>.
+    /// </summary>
+    public required bool FollowUpDue { get; init; }
+
     public required DateTimeOffset CreatedAt { get; init; }
 
     public required DateTimeOffset UpdatedAt { get; init; }
