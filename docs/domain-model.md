@@ -104,7 +104,9 @@ An ignored raw value is remembered, so it does not return as a new suggestion.
 
 ### Duplicate Candidate
 
-`postingIdA`, `postingIdB`, `status` (`Pending`, `Merged`, `Distinct`), `decidedAt`.
+`existingPostingId`, `newPostingId`, `status` (`Pending`, `Merged`, `Distinct`), `detectedAt`, `decidedAt`.
+
+Company and title match when they are equal ignoring case, accents, punctuation and spacing. A new posting pairs with the oldest posting of the tenant that matches it. On a merge the existing posting survives and the new one becomes its alias; its other pending pairs move to the survivor, and Catalog publishes `PostingRecataloged` with the survivor's aliases. A distinct pair closes for good: resubmitting either link changes nothing, so it does not come back.
 
 ### Curation flow
 

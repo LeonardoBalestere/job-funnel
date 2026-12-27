@@ -39,7 +39,7 @@ public class JobPostingTests
     {
         var posting = JobPosting.Catalog(Tenant, new Uri("https://jobs.example/fictitious/backend-engineer"), Details(), Found);
 
-        var cataloged = posting.Cataloged;
+        var cataloged = posting.Cataloged.ShouldNotBeNull();
         cataloged.TenantId.ShouldBe(Tenant);
         cataloged.PostingId.ShouldBe(posting.Id);
         cataloged.PostingVersion.ShouldBe(1);

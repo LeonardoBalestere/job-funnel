@@ -57,6 +57,36 @@ internal sealed class JobPostingDocument
     public List<string> Terms { get; set; } = [];
 
     public DateTime CatalogedAt { get; set; }
+
+    /// <summary>
+    /// The normalized company and title duplicate detection compares; absent from postings stored
+    /// before detection, until the index creation fills it in.
+    /// </summary>
+    public string? MatchKey { get; set; }
+}
+
+/// <summary>
+/// A Duplicate Candidate, in the <c>duplicate_candidates</c> collection.
+/// </summary>
+internal sealed class DuplicateCandidateDocument
+{
+    [BsonId]
+    [BsonGuidRepresentation(GuidRepresentation.Standard)]
+    public Guid Id { get; set; }
+
+    [BsonGuidRepresentation(GuidRepresentation.Standard)]
+    public Guid TenantId { get; set; }
+
+    public string ExistingPostingId { get; set; } = "";
+
+    public string NewPostingId { get; set; } = "";
+
+    [BsonRepresentation(BsonType.String)]
+    public Domain.Duplicates.DuplicateStatus Status { get; set; }
+
+    public DateTime DetectedAt { get; set; }
+
+    public DateTime? DecidedAt { get; set; }
 }
 
 /// <summary>

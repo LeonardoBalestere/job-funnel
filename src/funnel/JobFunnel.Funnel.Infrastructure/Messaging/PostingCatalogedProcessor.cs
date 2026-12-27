@@ -9,9 +9,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace JobFunnel.Funnel.Infrastructure.Messaging;
 
 /// <summary>
-/// What consuming one <c>PostingCataloged</c> does: in a scope bound to the event's tenant, it
-/// records the event as processed and registers the posting with <see cref="RegisterPostingHandler"/>,
-/// in one transaction. A redelivered event finds its record and changes nothing.
+/// What consuming one <c>PostingCataloged</c> or <c>PostingRecataloged</c> does: in a scope bound
+/// to the event's tenant, it records the event as processed and, in the same transaction,
+/// registers the posting with <see cref="RegisterPostingHandler"/> or applies its new version with
+/// <see cref="RecatalogPostingHandler"/>. A redelivered event finds its record and changes nothing.
 /// </summary>
 /// <remarks>
 /// The handler is the one the provisional endpoint calls, unchanged. Its duplicate-registration
@@ -21,7 +22,13 @@ namespace JobFunnel.Funnel.Infrastructure.Messaging;
 /// </remarks>
 internal sealed class PostingCatalogedProcessor(IServiceScopeFactory scopes, TimeProvider time)
 {
-    public async Task<PostingCatalogedOutcome> ProcessAsync(PostingCatalogedEvent cataloged, CancellationToken cancellationToken)
+    public async Task<PostingCatalogedOutcome> ProcessAsync(PostingCatalogedEvent cataloged, CancellationToken cancellationToken) =>
+        await ProcessAsync(cataloged, recataloged: false, cancellationToken);
+
+    /// <summary>
+    /// Processes <paramref name="cataloged"/>, which is <c>PostingRecataloged</c> when <paramref name="recataloged"/>.
+    /// </summary>
+    public async Task<PostingCatalogedOutcome> ProcessAsync(PostingCatalogedEvent cataloged, bool recataloged, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(cataloged);
         await using var scope = scopes.CreateAsyncScope();
@@ -33,7 +40,7 @@ internal sealed class PostingCatalogedProcessor(IServiceScopeFactory scopes, Tim
         {
             Id = cataloged.Id,
             TenantId = cataloged.TenantId,
-            Type = PostingCatalogedEvent.Type,
+            Type = recataloged ? PostingCatalogedEvent.RecatalogedType : PostingCatalogedEvent.Type,
             ProcessedAt = time.GetUtcNow(),
         });
         try
@@ -44,6 +51,19 @@ internal sealed class PostingCatalogedProcessor(IServiceScopeFactory scopes, Tim
         {
             // The primary key of ProcessedEvents: this event was processed before.
             return PostingCatalogedOutcome.AlreadyProcessed;
+        }
+
+        if (recataloged)
+        {
+            var outcome = await scope.ServiceProvider.GetRequiredService<RecatalogPostingHandler>()
+                .HandleAsync(new RecatalogPosting(cataloged.PostingId, cataloged.Aliases ?? [], cataloged.ToSnapshot()), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return outcome switch
+            {
+                RecatalogOutcome.Merged => PostingCatalogedOutcome.Merged,
+                RecatalogOutcome.Updated => PostingCatalogedOutcome.Updated,
+                _ => PostingCatalogedOutcome.NoOpportunity,
+            };
         }
 
         var registration = await scope.ServiceProvider.GetRequiredService<RegisterPostingHandler>()
@@ -67,4 +87,19 @@ internal enum PostingCatalogedOutcome
     /// A redelivery of an event already processed: nothing changes.
     /// </summary>
     AlreadyProcessed,
+
+    /// <summary>
+    /// <c>PostingRecataloged</c>: the posting's Opportunity is current.
+    /// </summary>
+    Updated,
+
+    /// <summary>
+    /// <c>PostingRecataloged</c> after a merge: one Opportunity survived, the others were discarded as Duplicate.
+    /// </summary>
+    Merged,
+
+    /// <summary>
+    /// <c>PostingRecataloged</c> for a posting with no Opportunity: recorded, nothing else changes.
+    /// </summary>
+    NoOpportunity,
 }

@@ -1,4 +1,5 @@
 using JobFunnel.Catalog.Application.Tenancy;
+using JobFunnel.Catalog.Domain.Duplicates;
 using JobFunnel.Catalog.Domain.Postings;
 
 namespace JobFunnel.Catalog.Application.Postings;
@@ -26,7 +27,11 @@ public sealed class RegisterJobPostingHandler(IJobPostingRepository postings, IT
             return new JobPostingRegistration(posting.Id, AlreadyRegistered: true);
         }
 
-        var added = await postings.TryAddAsync(posting, cancellationToken);
+        // A posting that looks like one the tenant has, under another link, waits for the owner's
+        // decision as a Duplicate Candidate (Catalog rule 3); it is cataloged all the same.
+        var match = await postings.FindMatchAsync(tenant.TenantId, posting.MatchKey, posting.Id, cancellationToken);
+        var duplicate = match is null ? null : DuplicateCandidate.Detect(match, posting, posting.CatalogedAt);
+        var added = await postings.TryAddAsync(posting, duplicate, cancellationToken);
         return new JobPostingRegistration(posting.Id, AlreadyRegistered: !added);
     }
 }

@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace JobFunnel.Funnel.Infrastructure.Messaging;
 
 /// <summary>
-/// Consumes Catalog's <c>PostingCataloged</c> from Funnel's own queue and puts each posting into
+/// Consumes Catalog's <c>PostingCataloged</c> and <c>PostingRecataloged</c> from Funnel's own queue and puts each posting into
 /// its tenant's funnel (<see cref="PostingCatalogedProcessor"/>). Funnel rule 1: this is how an
 /// Opportunity is created. The processed-event record makes a redelivery harmless; an event that
 /// is unreadable or breaks a domain rule is dead-lettered at once, and any other failure, such as
@@ -24,7 +24,9 @@ internal sealed partial class PostingCatalogedConsumer(
 
     protected override string Queue => QueueName;
 
-    protected override IReadOnlyList<string> RoutingKeys { get; } = [PostingCatalogedEvent.RoutingKey];
+    // The same queue takes PostingRecataloged, so a merge is never applied before the
+    // PostingCataloged events published before it.
+    protected override IReadOnlyList<string> RoutingKeys { get; } = [PostingCatalogedEvent.RoutingKey, PostingCatalogedEvent.RecatalogedRoutingKey];
 
     protected override ActivitySource ActivitySource => FunnelMessaging.ActivitySource;
 
@@ -47,7 +49,10 @@ internal sealed partial class PostingCatalogedConsumer(
 
         try
         {
-            var outcome = await processor.ProcessAsync(cataloged, cancellationToken);
+            // A retry comes back through the default exchange, so the event is told by its AMQP
+            // type rather than by the routing key it was delivered with.
+            var recataloged = message.Properties.Type == PostingCatalogedEvent.RecatalogedType;
+            var outcome = await processor.ProcessAsync(cataloged, recataloged, cancellationToken);
             Activity.Current?.SetTag("job_funnel.outcome", outcome.ToString());
             LogProcessed(logger, cataloged.Id, cataloged.PostingId, outcome);
         }

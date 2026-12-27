@@ -116,6 +116,55 @@ public sealed class Opportunity
     }
 
     /// <summary>
+    /// Keeps the Posting Snapshot current: replaced only by a newer version of the posting (Funnel
+    /// rule 8), so an event that arrives late changes nothing. True when it was replaced.
+    /// </summary>
+    public bool UpdateSnapshot(PostingSnapshot snapshot, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.PostingVersion <= Snapshot.PostingVersion)
+        {
+            return false;
+        }
+
+        Snapshot = snapshot;
+        MarkChanged(at);
+        return true;
+    }
+
+    /// <summary>
+    /// Follows the Job Posting to another id, as when Catalog merges a duplicate and the posting
+    /// this Opportunity tracked became an Alias of the one that survived.
+    /// </summary>
+    public void ReassignPosting(string postingId, DateTimeOffset at)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(postingId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(postingId.Length, MaxPostingIdLength, nameof(postingId));
+        if (postingId == PostingId)
+        {
+            return;
+        }
+
+        PostingId = postingId;
+        MarkChanged(at);
+    }
+
+    /// <summary>
+    /// Of the Opportunities of postings that were merged, the one that survives (Funnel rule 9):
+    /// the one that reached the furthest Status, a discarded one counting where it was discarded
+    /// from; on a tie one still in progress, then the oldest.
+    /// </summary>
+    public static Opportunity FurthestAlong(IEnumerable<Opportunity> opportunities)
+    {
+        ArgumentNullException.ThrowIfNull(opportunities);
+        return opportunities
+            .OrderByDescending(o => o.Reached)
+            .ThenBy(o => o.Status == OpportunityStatus.Discarded)
+            .ThenBy(o => o.CreatedAt)
+            .First();
+    }
+
+    /// <summary>
     /// Changes the Status as the owner asks for it, in one gesture: discards the Opportunity when
     /// <paramref name="to"/> is <see cref="OpportunityStatus.Discarded"/>, which takes a Discard
     /// Reason (Funnel rule 5); otherwise, with no reason, reopens a discarded Opportunity (rule 4),
@@ -329,6 +378,9 @@ public sealed class Opportunity
     // The discard is the latest Transition of a discarded Opportunity: a Correction never reaches
     // one, since a discarded Opportunity is reopened before it is corrected.
     private OpportunityStatus StatusBeforeDiscard => _transitions[^1].FromStatus;
+
+    // How far along the funnel the Opportunity got; a discarded one stays where it was discarded from.
+    private OpportunityStatus Reached => Status == OpportunityStatus.Discarded ? StatusBeforeDiscard : Status;
 
     // Where the Opportunity stood in the funnel after the Transition; a discarded one stays where
     // it was discarded from.

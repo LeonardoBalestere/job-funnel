@@ -5,6 +5,7 @@ namespace JobFunnel.Funnel.Infrastructure.Messaging;
 /// <summary>
 /// <c>PostingCataloged</c> as Catalog publishes it: the whole posting, so Funnel never calls
 /// Catalog back. Funnel reads only what its Posting Snapshot holds and ignores the rest.
+/// <c>PostingRecataloged</c> has the same body, with the posting's <see cref="Aliases"/>.
 /// </summary>
 internal sealed record PostingCatalogedEvent(
     Guid Id,
@@ -25,7 +26,8 @@ internal sealed record PostingCatalogedEvent(
     int? FitScore,
     string? FitReason,
     DateOnly? PublishedAt,
-    IReadOnlyList<string>? Terms)
+    IReadOnlyList<string>? Terms,
+    IReadOnlyList<string>? Aliases = null)
 {
     public const string Type = "PostingCataloged";
 
@@ -33,6 +35,10 @@ internal sealed record PostingCatalogedEvent(
     /// Catalog's routing key for it (<c>&lt;producer&gt;.&lt;event&gt;</c>).
     /// </summary>
     public const string RoutingKey = "catalog.posting-cataloged";
+
+    public const string RecatalogedType = "PostingRecataloged";
+
+    public const string RecatalogedRoutingKey = "catalog.posting-recataloged";
 
     public PostingSnapshot ToSnapshot() => new()
     {

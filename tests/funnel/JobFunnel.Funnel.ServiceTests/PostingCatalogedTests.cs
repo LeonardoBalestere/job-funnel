@@ -234,6 +234,118 @@ public sealed class PostingCatalogedTests(FunnelService service, MessagingTests.
         (await MessagingTests.Broker.CountAsync(service, tenant, "SELECT COUNT(*) FROM funnel.Opportunities")).ShouldBe(1);
     }
 
+    private const string RecatalogedRoutingKey = "catalog.posting-recataloged";
+
+    // PostingRecataloged: the posting's snapshot at a later version, with its aliases.
+    private static JsonObject Recataloged(JsonObject cataloged, int version, string title, params string[] aliases)
+    {
+        var recataloged = cataloged.DeepClone().AsObject();
+        recataloged["id"] = Guid.CreateVersion7().ToString();
+        recataloged["postingVersion"] = version;
+        recataloged["title"] = title;
+        recataloged["aliases"] = new JsonArray([.. aliases.Select(a => JsonValue.Create(a))]);
+        return recataloged;
+    }
+
+    private async Task PublishAndProcessAsync(TenantId tenant, string routingKey, JsonObject message)
+    {
+        var type = routingKey == RecatalogedRoutingKey ? "PostingRecataloged" : "PostingCataloged";
+        await broker.PublishAsync(routingKey, message.ToJsonString(), type: type);
+        await WaitUntilAsync(async () => await ProcessedAsync(tenant, (string)message["id"]!) == 1);
+    }
+
+    private static JsonObject ByPosting(JsonArray list, string postingId) =>
+        list.Single(item => (string?)item!["postingId"] == postingId)!.AsObject();
+
+    [Fact]
+    public async Task A_recataloged_posting_updates_the_snapshot_only_from_a_newer_version()
+    {
+        var tenant = Opportunities.NewTenant();
+        var cataloged = Cataloged(tenant);
+        await ConsumingAsync();
+        await PublishAndProcessAsync(tenant, RoutingKey, cataloged);
+
+        await PublishAndProcessAsync(tenant, RecatalogedRoutingKey, Recataloged(cataloged, 3, "Renamed"));
+        await PublishAndProcessAsync(tenant, RecatalogedRoutingKey, Recataloged(cataloged, 2, "Stale"));
+
+        var item = (await ListWhenAsync(tenant, l => l.Count == 1)).Single()!;
+        ((string?)item["title"]).ShouldBe("Renamed");
+        ((string?)item["status"]).ShouldBe("New");
+    }
+
+    [Fact]
+    public async Task A_merge_keeps_the_opportunity_further_along_on_the_surviving_posting_and_discards_the_other_as_Duplicate()
+    {
+        var tenant = Opportunities.NewTenant();
+        var survivor = Cataloged(tenant);
+        var alias = Cataloged(tenant);
+        var survivorId = (string)survivor["postingId"]!;
+        var aliasId = (string)alias["postingId"]!;
+        await ConsumingAsync();
+        await PublishAndProcessAsync(tenant, RoutingKey, survivor);
+        await PublishAndProcessAsync(tenant, RoutingKey, alias);
+        using var client = FunnelService.SignedInAs(tenant, Consuming);
+        var before = await FunnelApi.ListAsync(client);
+        var applied = (string)ByPosting(before, aliasId)["id"]!;
+        var untouched = (string)ByPosting(before, survivorId)["id"]!;
+        await FunnelApi.ChangeStatusOrFailAsync(client, applied, "Applied");
+
+        await PublishAndProcessAsync(tenant, RecatalogedRoutingKey, Recataloged(survivor, 2, "Merged title", aliasId));
+
+        var after = await FunnelApi.ListAsync(client);
+        var kept = ByPosting(after, survivorId);
+        ((string?)kept["id"]).ShouldBe(applied);
+        ((string?)kept["status"]).ShouldBe("Applied");
+        ((string?)kept["title"]).ShouldBe("Merged title");
+        var discarded = ByPosting(after, aliasId);
+        ((string?)discarded["id"]).ShouldBe(untouched);
+        ((string?)discarded["status"]).ShouldBe("Discarded");
+        ((string?)discarded["discardReason"]).ShouldBe("Duplicate");
+        var discard = (await FunnelApi.ReadTransitionsAsync(client, untouched)).Last()!;
+        ((string?)discard["actor"]).ShouldBe("System");
+    }
+
+    [Fact]
+    public async Task A_merge_whose_surviving_posting_is_further_along_discards_the_aliases_opportunity()
+    {
+        var tenant = Opportunities.NewTenant();
+        var survivor = Cataloged(tenant);
+        var alias = Cataloged(tenant);
+        var survivorId = (string)survivor["postingId"]!;
+        var aliasId = (string)alias["postingId"]!;
+        await ConsumingAsync();
+        await PublishAndProcessAsync(tenant, RoutingKey, survivor);
+        await PublishAndProcessAsync(tenant, RoutingKey, alias);
+        using var client = FunnelService.SignedInAs(tenant, Consuming);
+        var interviewing = (string)ByPosting(await FunnelApi.ListAsync(client), survivorId)["id"]!;
+        await FunnelApi.ChangeStatusOrFailAsync(client, interviewing, "Interview");
+
+        await PublishAndProcessAsync(tenant, RecatalogedRoutingKey, Recataloged(survivor, 2, "Platform Engineer", aliasId));
+
+        var after = await FunnelApi.ListAsync(client);
+        ((string?)ByPosting(after, survivorId)["id"]).ShouldBe(interviewing);
+        ((string?)ByPosting(after, survivorId)["status"]).ShouldBe("Interview");
+        ((string?)ByPosting(after, aliasId)["discardReason"]).ShouldBe("Duplicate");
+    }
+
+    [Fact]
+    public async Task A_merge_with_one_opportunity_on_the_alias_moves_it_to_the_surviving_posting()
+    {
+        var tenant = Opportunities.NewTenant();
+        var alias = Cataloged(tenant);
+        var survivorId = Opportunities.NewPostingId();
+        await ConsumingAsync();
+        await PublishAndProcessAsync(tenant, RoutingKey, alias);
+        var survivor = Recataloged(alias, 2, "Platform Engineer", (string)alias["postingId"]!);
+        survivor["postingId"] = survivorId;
+
+        await PublishAndProcessAsync(tenant, RecatalogedRoutingKey, survivor);
+
+        var item = (await ListWhenAsync(tenant, l => l.Count == 1)).Single()!;
+        ((string?)item["postingId"]).ShouldBe(survivorId);
+        ((string?)item["status"]).ShouldBe("New");
+    }
+
     private Task<uint> DeadLettersAsync() => broker.MessageCountAsync("funnel.posting-cataloged.dead");
 
     private async Task WaitUntilQueueIsEmptyAsync() =>

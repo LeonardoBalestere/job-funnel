@@ -12,6 +12,7 @@ public sealed class CatalogDatabase
     internal const string PostingsCollection = "postings";
     internal const string OutboxCollection = "outbox";
     internal const string IngestionQuotaCollection = "ingestion_quota";
+    internal const string DuplicateCandidatesCollection = "duplicate_candidates";
     internal const string PostingIndexName = "tenant_posting";
 
     public CatalogDatabase(IMongoClient client)
@@ -22,6 +23,7 @@ public sealed class CatalogDatabase
         Postings = database.GetCollection<JobPostingDocument>(PostingsCollection);
         Outbox = database.GetCollection<OutboxDocument>(OutboxCollection);
         IngestionQuota = database.GetCollection<IngestionQuotaDocument>(IngestionQuotaCollection);
+        DuplicateCandidates = database.GetCollection<DuplicateCandidateDocument>(DuplicateCandidatesCollection);
     }
 
     public IMongoClient Client { get; }
@@ -31,6 +33,8 @@ public sealed class CatalogDatabase
     internal IMongoCollection<OutboxDocument> Outbox { get; }
 
     internal IMongoCollection<IngestionQuotaDocument> IngestionQuota { get; }
+
+    internal IMongoCollection<DuplicateCandidateDocument> DuplicateCandidates { get; }
 
     /// <summary>
     /// Creates the collections' indexes; a no-op when they exist. Every process runs it as it starts.
@@ -51,6 +55,21 @@ public sealed class CatalogDatabase
                 new CreateIndexOptions { Name = "tenant_alias" }),
             cancellationToken: cancellationToken);
 
+        // Duplicate detection looks a new posting's company and title up among the tenant's.
+        await Postings.Indexes.CreateOneAsync(
+            new CreateIndexModel<JobPostingDocument>(
+                Builders<JobPostingDocument>.IndexKeys.Ascending(p => p.TenantId).Ascending(p => p.MatchKey),
+                new CreateIndexOptions { Name = "tenant_match" }),
+            cancellationToken: cancellationToken);
+        await FillMatchKeysAsync(cancellationToken);
+
+        // The owner lists the pending candidates, newest first.
+        await DuplicateCandidates.Indexes.CreateOneAsync(
+            new CreateIndexModel<DuplicateCandidateDocument>(
+                Builders<DuplicateCandidateDocument>.IndexKeys.Ascending(c => c.TenantId).Ascending(c => c.Status).Descending(c => c.DetectedAt),
+                new CreateIndexOptions { Name = "tenant_status" }),
+            cancellationToken: cancellationToken);
+
         // A day's count is kept a day after the day ends, then removed.
         await IngestionQuota.Indexes.CreateOneAsync(
             new CreateIndexModel<IngestionQuotaDocument>(
@@ -64,5 +83,20 @@ public sealed class CatalogDatabase
                 Builders<OutboxDocument>.IndexKeys.Ascending(m => m.PublishedAt).Ascending(m => m.Id),
                 new CreateIndexOptions { Name = "unpublished" }),
             cancellationToken: cancellationToken);
+    }
+
+    // Postings stored before duplicate detection get their key once; afterwards none lacks it.
+    private async Task FillMatchKeysAsync(CancellationToken cancellationToken)
+    {
+        var missing = await Postings
+            .Find(Builders<JobPostingDocument>.Filter.Exists(p => p.MatchKey, exists: false))
+            .ToListAsync(cancellationToken);
+        foreach (var posting in missing)
+        {
+            await Postings.UpdateOneAsync(
+                p => p.Id == posting.Id,
+                Builders<JobPostingDocument>.Update.Set(p => p.MatchKey, Domain.Postings.PostingMatch.KeyOf(posting.Company, posting.Title)),
+                cancellationToken: cancellationToken);
+        }
     }
 }
