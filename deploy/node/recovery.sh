@@ -83,7 +83,7 @@ measure() {
   printf '%-58s %7s %7s\n' "node: left" "$((total - used_high))" "$((total - used_low))"
   printf '%-58s %7s %7s\n' "all pods" "${pods_low:--}" "${pods_high:--}"
   for pod in $(printf '%s\n' "${!pod_low[@]}" | sort); do
-    printf '%-58s %7s %7s\n' "  $pod" "${pod_low[$pod]}" "${pod_high[$pod]}"
+    printf '%-58s %7s %7s\n' "  $pod" "${pod_low[$pod]}" "${pod_high[$pod]:-0}"
   done
 
   echo

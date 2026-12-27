@@ -197,4 +197,25 @@ The largest processes by resident memory were `k3s-server` with 968 MiB, `sqlser
 
 The new services and stores add about 490 MiB at the peak of a rollout, 2820 against 2331, close to the 2850 MiB left against use that the budget above expected. The node never had less than **4956 MiB left, 64 % of its memory**, and the budget's limits hold. Grafana Alloy and Redis are not deployed yet. Measure again once they are.
 
+### Memory with phase 3's services
+
+On 2026-12-27, after Dashboard and Redis were deployed (PRs 72 and 73), `recovery.sh measure --for 120` took 25 samples with no rollout running. The run is partial: the script stopped while printing a pod that used 0 MiB (fixed in PR 74), so the requests, limits and processes sections were not printed. In MiB:
+
+| | At rest, 120 s |
+|---|---|
+| Node: used, lowest to highest | 2773 to 2844 |
+| Node: least left | 4932 |
+| All pods | 1456 to 1487 |
+| `sql-server-0` (limit 2048) | 730 |
+| `mongodb-0` (limit 1024) | 147 |
+| `traefik` | 106 |
+| `funnel-api` (limit 256) | 101 to 104 |
+| `rabbitmq-0` (limit 512) | 83 |
+| `catalog-api` (limit 256) | 70 to 79 |
+| `catalog-worker` (limit 256) | 63 to 75 |
+| `dashboard-api` (limit 256) | 54 to 62 |
+| `redis` (limit 256) | 6 |
+
+Every pod was running with no restart and no OOM kill. Dashboard and Redis add under 70 MiB at rest; the node never had less than **4932 MiB left, 63 % of its memory**, and the budget's limits hold. Grafana Alloy is not deployed yet.
+
 From Windows, in Git Bash, the script needs `AWS_REGION`, `API_HOSTNAME`, and a `TMPDIR` that Windows can see.
