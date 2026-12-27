@@ -45,6 +45,7 @@ public static class CatalogTelemetry
                 .AddHttpClientInstrumentation()
                 .AddSource(CatalogMessaging.ActivitySourceName))
             .WithMetrics(metrics => metrics
+                .AddMeter(JobFunnel.Messaging.RetryingConsumer.MeterName)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation());

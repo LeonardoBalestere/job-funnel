@@ -128,6 +128,8 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
 
         public RabbitMqContainer Container { get; }
 
+        public int Port => _port;
+
         public ValueTask InitializeAsync() => new(Container.StartAsync());
 
         /// <summary>
@@ -165,7 +167,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
         /// Publishes <paramref name="body"/> to the domain events exchange as another service
         /// would, persistent and with its headers.
         /// </summary>
-        public async Task PublishAsync(string routingKey, string body, IDictionary<string, object?>? headers = null)
+        public async Task PublishAsync(string routingKey, string body, IDictionary<string, object?>? headers = null, string? type = null)
         {
             var factory = new ConnectionFactory
             {
@@ -178,7 +180,7 @@ public sealed class MessagingTests(FunnelService service, MessagingTests.Broker 
             await using var channel = await connection.CreateChannelAsync(
                 new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), Cancellation);
             await channel.ExchangeDeclareAsync(EventMessages.Exchange, ExchangeType.Topic, durable: true, autoDelete: false, cancellationToken: Cancellation);
-            var properties = new BasicProperties { Persistent = true, ContentType = "application/json", Headers = headers };
+            var properties = new BasicProperties { Persistent = true, ContentType = "application/json", Headers = headers, Type = type };
             await channel.BasicPublishAsync(EventMessages.Exchange, routingKey, mandatory: true, properties, Encoding.UTF8.GetBytes(body), Cancellation);
         }
 
