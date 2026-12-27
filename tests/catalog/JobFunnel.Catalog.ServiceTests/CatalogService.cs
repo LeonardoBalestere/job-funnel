@@ -138,9 +138,10 @@ public sealed class CatalogService : IAsyncLifetime
 
     /// <summary>
     /// The search agent's MCP client, signed in for the owner whose tenant is
-    /// <paramref name="tenant"/>; <paramref name="configure"/> changes the host's settings.
+    /// <paramref name="tenant"/>; <paramref name="configure"/> changes the host's settings, and
+    /// <paramref name="traceParent"/>, when given, is the trace its requests continue.
     /// </summary>
-    public async Task<McpClient> SearchAgentAsync(Guid tenant, Action<IWebHostBuilder>? configure = null)
+    public async Task<McpClient> SearchAgentAsync(Guid tenant, Action<IWebHostBuilder>? configure = null, string? traceParent = null)
     {
 #pragma warning disable CA2000 // The transport owns the client, and the MCP client the transport.
         var http = Factory
@@ -153,6 +154,12 @@ public sealed class CatalogService : IAsyncLifetime
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer",
             IdentityProvider.AccessToken(subject: tenant, clientId: SearchAgentClientId, scope: IngestionScope));
+        if (traceParent is not null)
+        {
+            // As a traced caller sends it: every MCP request continues that trace.
+            http.DefaultRequestHeaders.Add("traceparent", traceParent);
+        }
+
         var transport = new HttpClientTransport(
             new HttpClientTransportOptions { Endpoint = new Uri(McpResource), TransportMode = HttpTransportMode.StreamableHttp },
             http,

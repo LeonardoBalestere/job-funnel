@@ -107,6 +107,9 @@ internal partial class DashboardConsumer(
             throw new UndeliverableMessageException("The message is not a readable posting event.");
         }
 
+        // What a posting's trace is found by in Grafana (deploy/README.md).
+        Activity.Current?.SetTag("job_funnel.posting_id", posting.PostingId);
+
         var snapshot = new PostingSnapshot(
             posting.PostingVersion,
             posting.OccurredAt,

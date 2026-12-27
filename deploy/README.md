@@ -122,6 +122,31 @@ Until all three exist, the deployment says which are missing and does not deploy
 
 To check it: call `https://<api host>/v1/opportunities`, then in Grafana Cloud's **Explore**, find the trace in Tempo with `{resource.service.name="funnel-api"}`, its log lines in Loki with `{service_name="funnel-api"}` and the trace id, and the request rate in Prometheus with `http_server_request_duration_seconds_count{service_name="funnel-api"}`. On the node, `kubectl -n job-funnel logs deployment/alloy` shows what Alloy could not send.
 
+### Following a posting across the services
+
+A posting has one trace from the call that brought it in to every service that consumed it. The trace starts with the search agent's MCP call or the web app's request to `catalog-api`. It continues through Catalog's outbox publish on `catalog-worker`, then the broker, then `funnel-api` and `dashboard-api` consuming it. A message's `traceparent` header carries the trace, and its retries keep it, because a retry copies the headers.
+
+To find a posting's trace, open Grafana Cloud's **Explore** with Tempo as the source and run this TraceQL query, using the 16-character posting id from the board or from `list_posting_ids`:
+
+```
+{ span.job_funnel.posting_id = "<posting id>" }
+```
+
+Funnel's and Dashboard's consume spans carry that attribute. Open either span to see the whole trace, Catalog's request included.
+
+Each consume span has these attributes:
+
+| Attribute | What it says |
+| --- | --- |
+| `job_funnel.previous_attempts` | How many times the message was tried before this attempt |
+| `job_funnel.retry` | Set when this attempt failed and the message went to that delay queue |
+| `job_funnel.dead_lettered` | Set when this attempt sent the message to the dead-letter queue |
+| `job_funnel.dead_letter_reason` | Why the message was dead-lettered. The exception is recorded on the span as an event. |
+| `job_funnel.outcome` | What processing did, such as `Registered` or `AlreadyProcessed` |
+
+To list the dead letters of the last day with the reason for each, run `{ span.job_funnel.dead_lettered = true } | select(span.job_funnel.dead_letter_reason)`.
+
+
 ## Alerts
 
 Five alerts reach the owner by e-mail through Grafana Alerting, as code in [`alerts/rules.json`](./alerts/rules.json):

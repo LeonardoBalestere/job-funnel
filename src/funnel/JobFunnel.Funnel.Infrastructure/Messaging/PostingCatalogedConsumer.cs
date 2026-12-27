@@ -47,6 +47,8 @@ internal sealed partial class PostingCatalogedConsumer(
             throw new UndeliverableMessageException("The message is not a readable PostingCataloged.");
         }
 
+        // What a posting's trace is found by in Grafana (deploy/README.md).
+        Activity.Current?.SetTag("job_funnel.posting_id", cataloged.PostingId);
         try
         {
             // A retry comes back through the default exchange, so the event is told by its AMQP
