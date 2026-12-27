@@ -7,16 +7,12 @@ namespace JobFunnel.Funnel.UnitTests.Reminders;
 public class ReminderSettingsTests
 {
     [Fact]
-    public void A_tenant_that_never_changed_its_settings_has_a_follow_up_period_of_a_week()
-    {
+    public void A_tenant_that_never_changed_its_settings_has_a_follow_up_period_of_a_week() =>
         ReminderSettings.Default(TenantId.Demonstration).FollowUpDays.ShouldBe(7);
-    }
 
     [Fact]
-    public void A_tenant_that_never_changed_its_settings_has_a_no_response_period_of_thirty_days()
-    {
+    public void A_tenant_that_never_changed_its_settings_has_a_no_response_period_of_thirty_days() =>
         ReminderSettings.Default(TenantId.Demonstration).NoResponseDays.ShouldBe(30);
-    }
 
     [Theory]
     [InlineData(1)]
