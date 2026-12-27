@@ -206,10 +206,34 @@ jobs:
             --values environments/single-node/alloy.yaml --set-string controller.podAnnotations.job-funnel/secrets-checksum=test \
             >"$RUNNER_TEMP/rendered/alloy.yaml"
 
-      # Traefik's and cert-manager's resources have no schema in the default catalog; they are
-      # checked by the chart tests instead.
+      # kubeconform fetches each schema with three quick attempts, and a download that fails then
+      # failed the job (twice on 2026-12-27). The schemas the manifests need are fetched first, with
+      # curl's retries, and read from disk. Traefik's and cert-manager's resources have no schema in
+      # the catalog (404); they are checked by the chart tests instead.
+      - name: Fetch the Kubernetes schemas
+        run: |
+          schemas="$RUNNER_TEMP/schemas"
+          catalog=https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/master-standalone-strict
+          mkdir -p "$schemas"
+          yq -N '.kind + " " + .apiVersion' "$RUNNER_TEMP"/rendered/*.yaml | grep -v '^null\|^ *$' | sort -u |
+            while read -r kind api; do
+              group=${api%/*}
+              version=${api#*/}
+              if [ "$group" = "$api" ]; then suffix="-$version"; else suffix="-${group%%.*}-$version"; fi
+              file="${kind,,}$suffix.json"
+              status=$(curl -sS --proto =https --retry 6 --retry-delay 5 --max-time 30 -o "$schemas/$file" -w '%{http_code}' "$catalog/$file")
+              case "$status" in
+                200) echo "$file" ;;
+                404) rm -f "$schemas/$file"; echo "$file: no schema in the catalog" ;;
+                *) echo "::error::$catalog/$file answered $status"; exit 1 ;;
+              esac
+            done
+
       - name: Validate against the Kubernetes schemas
-        run: kubeconform -strict -summary -ignore-missing-schemas "$RUNNER_TEMP/rendered"
+        run: >
+          kubeconform -strict -summary -ignore-missing-schemas
+          -schema-location "$RUNNER_TEMP/schemas/{{.ResourceKind}}{{.KindSuffix}}.json"
+          "$RUNNER_TEMP/rendered"
 
       - name: Scan the rendered manifests
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
